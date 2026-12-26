@@ -1069,6 +1069,8 @@ static void SlimSanitizeConfig(void) {
     cfg.pinMenu = 0; cfg.mnNotes = 0; cfg.updChk = 0; cfg.updPre = 0;
     cfg.mnAdd = 0; cfg.cmWg = 0; cfg.cmDc = 0; cfg.cmSb = 0;
     cfg.cmSep = 0; cfg.cmBar = 0;
+    /* Slim launchpad: one clean grid of local apps. No category tabs or search-engine pills. */
+    cfg.lpTabs = 0; cfg.engOn = 0;
 }
 static void LoadConfig(void) {
     DefaultCfg();
@@ -20573,6 +20575,22 @@ static void LpPurgeApp(LpCtx *c, int ai);   /* defined after LpRebuild */
 
 static int LpCmp(const void *a, const void *b) { return lstrcmpiW(((const LpApp *)a)->name, ((const LpApp *)b)->name); }
 
+/* Slim launchpad: only real, user-facing desktop apps installed on this machine.
+   Skip Windows Accessories/Admin/PowerShell/system tools and all packaged shell apps. */
+static BOOL LpSlimUserApp(const WCHAR *name, const WCHAR *path) {
+    static const WCHAR *ok[] = {
+        L"Access", L"ATK HUB", L"Excel", L"M HUB", L"Microsoft Edge", L"OBS Studio",
+        L"OneNote", L"PowerPoint", L"Sticky Notes (new)", L"UU加速器", L"Word",
+        L"X-Rite Color Assistant", L"哔哩哔哩", L"Steam", L"WinRAR", L"微信",
+        L"火绒安全软件", L"QQ音乐", L"DeepSeek Harness", L"File Explorer",
+        L"剪映专业版", L"百度网盘"
+    };
+    if (!name || !path || StrStrIW(path, L"shell:")) return FALSE;
+    for (int i = 0; i < (int)(sizeof(ok) / sizeof(ok[0])); i++)
+        if (!lstrcmpiW(name, ok[i])) return TRUE;
+    return FALSE;
+}
+
 static void LpScan(LpCtx *c, LpApp *tmp, int *nt, const WCHAR *dir, int depth) {
     WCHAR pat[MAX_PATH];
     PathCombineW(pat, dir, L"*");
@@ -20589,6 +20607,7 @@ static void LpScan(LpCtx *c, LpApp *tmp, int *nt, const WCHAR *dir, int depth) {
         lstrcpynW(nm, fd.cFileName, 80);
         PathRemoveExtensionW(nm);
         if (StrStrIW(nm, L"uninstall") || StrStrIW(nm, L"卸载") || StrStrIW(nm, L"readme") || StrStrIW(nm, L"帮助") || StrStrIW(nm, L"help")) continue;
+        if (!LpSlimUserApp(nm, full)) continue;
         lstrcpynW(tmp[*nt].name, nm, 80);
         lstrcpynW(tmp[*nt].path, full, MAX_PATH);
         (*nt)++;
@@ -20705,7 +20724,7 @@ static DWORD WINAPI LpScanThread(LPVOID p) {
         int nt = 0; WCHAR d1[MAX_PATH], d2[MAX_PATH];
         if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_COMMON_PROGRAMS, NULL, 0, d1))) LpScan(NULL, tmp, &nt, d1, 0);
         if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_PROGRAMS, NULL, 0, d2))) LpScan(NULL, tmp, &nt, d2, 0);
-        LpScanAppsFolder(NULL, tmp, &nt);
+        /* Slim: no AppsFolder/UWP sweep (that was the flood of Windows system apps). */
         qsort(tmp, nt, sizeof(LpApp), LpCmp);
         LpApp *fit = (nt > 0) ? (LpApp *)HeapAlloc(GetProcessHeap(), 0, sizeof(LpApp) * (size_t)nt) : NULL;   /* the cache keeps exactly what was found (the scan buffer has room for LP_MAXA) */
         if (fit) { CopyMemory(fit, tmp, sizeof(LpApp) * (size_t)nt); HeapFree(GetProcessHeap(), 0, tmp); tmp = fit; }
@@ -20796,7 +20815,7 @@ static void LpLoad(LpCtx *c) {
         WCHAR d1[MAX_PATH], d2[MAX_PATH];
         if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_COMMON_PROGRAMS, NULL, 0, d1))) LpScan(c, tmp, &nt, d1, 0);
         if (SUCCEEDED(SHGetFolderPathW(NULL, CSIDL_PROGRAMS, NULL, 0, d2))) LpScan(c, tmp, &nt, d2, 0);
-        LpScanAppsFolder(c, tmp, &nt);
+        /* Slim: only the curated desktop-app shortcuts above. */
         qsort(tmp, nt, sizeof(LpApp), LpCmp);
     }
     for (int i = 0; i < nt; i++) {
@@ -28907,8 +28926,6 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show) {
     if (mtx) CloseHandle(mtx);
     return 0;
 }
-
-
 
 
 
