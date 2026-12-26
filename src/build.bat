@@ -24,7 +24,7 @@ windres -O coff -Ires res\app.rc -o build_res.o
 if errorlevel 1 goto fail
 
 echo [2/2] compiling and linking MiniDock 4.1.0 x64...
-gcc -O3 -DDOCK_VSYNC=0 -fms-extensions -fno-ident ^
+gcc -O3 -fms-extensions -fno-ident ^
     -fmerge-all-constants -fno-math-errno ^
     -mwindows -s -static-libgcc ^
     -Wl,--gc-sections,--strip-all,--file-alignment=512,--disable-reloc-section,--no-insert-timestamp ^

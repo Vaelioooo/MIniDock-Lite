@@ -3222,7 +3222,10 @@ static void ApplyWorkArea(void) {
     BOOL want = (cfg.taskHide == 2);
     if (ForeignDragging()) return;   /* v2.9.4: a work-area change in the middle of a title-bar drag cancels the snap; the next tick re-applies it */
 
-    if (want && g_abReg && g_abKey) { g_waSet = FALSE; return; }   /* the AppBar reserves the dock strip: writing the work area too is a tug-of-war */
+    /* When the native taskbar is permanently hidden, Explorer can keep reserving its old
+       strip even though the HWND is hidden (e.g. a vertical taskbar on the left). Our
+       AppBar only excludes the Dock strip at the bottom; let the explicit work-area path
+       below also reclaim the ghost taskbar strip. */
 
     if (!want) {
         if (g_waSet && g_waBaseSaved) { SystemParametersInfoW(SPI_SETWORKAREA, 0, &g_waBase, 0); g_waSet = FALSE; }
@@ -7120,13 +7123,29 @@ static double FrameNowMs(void) {
 }
 static DWORD WINAPI PaceThread(LPVOID unused) {
     (void)unused;
+    int hz = 60;
+    {   /* Use the real panel cadence (this laptop runs 165 Hz), rather than letting
+           DwmFlush fall back to the compositor's ~60 Hz on the hybrid GPU. */
+        MONITORINFOEXW mi; DEVMODEW dm; mi.cbSize = sizeof mi; ZeroMemory(&dm, sizeof dm); dm.dmSize = sizeof dm;
+        HMONITOR hm = MonitorFromWindow(NULL, MONITOR_DEFAULTTOPRIMARY);
+        if (GetMonitorInfoW(hm, (MONITORINFO *)&mi) && EnumDisplaySettingsW(mi.szDevice, ENUM_CURRENT_SETTINGS, &dm) && dm.dmDisplayFrequency > 1) hz = (int)dm.dmDisplayFrequency;
+    }
+    if (hz < 30 || hz > 1000) hz = 60;
+    double period = 1000.0 / (double)hz;
+    if (period < 4.0) period = 4.0;
     for (;;) {
         WaitForSingleObject(g_paceRun, INFINITE);
-        double t0 = FrameNowMs();
-        if (FAILED(DwmFlush()) || FrameNowMs() - t0 < 1.0) Sleep(4);   /* never spin when the compositor returns at once */
-        if (WaitForSingleObject(g_paceRun, 0) != WAIT_OBJECT_0) continue;
-        if (g_hwnd && PostMessageW(g_hwnd, WM_APP_FRAME, 0, 0)) WaitForSingleObject(g_paceAck, 100);
-        else Sleep(16);
+        double next = FrameNowMs();
+        while (WaitForSingleObject(g_paceRun, 0) == WAIT_OBJECT_0) {
+            double now = FrameNowMs();
+            if (next <= now) next = now + period;
+            double delay = next - now;
+            if (delay > 1.6) Sleep((DWORD)(delay - 1.0));
+            else if (delay > 0.15) Sleep(0);
+            if (g_hwnd && PostMessageW(g_hwnd, WM_APP_FRAME, 0, 0)) WaitForSingleObject(g_paceAck, 100);
+            next += period;
+            if (next < FrameNowMs()) next = FrameNowMs();
+        }
     }
     return 0;
 }
@@ -7164,16 +7183,16 @@ static int AnimInterval(void) {
 static void AnimStop(HWND h) {
     if (g_paceRun) ResetEvent(g_paceRun);
     KillTimer(h, T_ANIM);
-    timeEndPeriod(4);
+    timeEndPeriod(1);
     gAnimOn = FALSE;
 }
 static void Kick(void) {
     if (!g_hwnd) return;
     if (!gAnimOn) {
         g_lastFrameTick = FrameNowMs();
-        timeBeginPeriod(4);
+        timeBeginPeriod(1);
         if (PaceStart() || SetTimer(g_hwnd, T_ANIM, AnimInterval(), NULL)) gAnimOn = TRUE;
-        else { timeEndPeriod(4); g_lastFrameTick = 0; }
+        else { timeEndPeriod(1); g_lastFrameTick = 0; }
     }
     KillTimer(g_hwnd, T_TRIM);
 }
@@ -28888,9 +28907,6 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show) {
     if (mtx) CloseHandle(mtx);
     return 0;
 }
-
-
-
 
 
 
