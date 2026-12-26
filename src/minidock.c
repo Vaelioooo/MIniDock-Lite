@@ -1056,7 +1056,9 @@ static void SlimSanitizeConfig(void) {
     cfg.statusBar = 0; cfg.launchpad = 0; cfg.lpDock = 0;
     cfg.reflect = 0; cfg.dockSplit = 0; cfg.shelf = 0; cfg.grpFloat = 0;
     cfg.clock = 0; cfg.notes = 0; cfg.badge = 0;
-    cfg.powerW = 0; cfg.battW = 0; cfg.trayW = 0; cfg.imeW = 0; cfg.privW = 0;
+    cfg.powerW = 0; cfg.battW = 0; cfg.imeW = 0; cfg.privW = 0;
+    /* Keep one compact chevron in the Dock for the system-tray overflow / background apps. */
+    cfg.trayW = 1; cfg.trayAll = 1; cfg.wDockGap = 0;
     cfg.netW = 0; cfg.resMon = 0; cfg.ctrlCenter = 0; cfg.mediaW = 0; cfg.wxW = 0;
     cfg.notifyW = 0; cfg.focusW = 0; cfg.ttW = 0; cfg.hicW = 0; cfg.calCd = 0;
     /* Slim's dock is the desktop's persistent taskbar: always visible, reserving its
@@ -6774,6 +6776,16 @@ static BOOL RenderFrame(void) {
         } else if (!cfg.wSide) { float u = wAncR + ancGap; for (int k = 0; k < g_wn; k++) { g_wU[g_wk[k]] = u; u += g_wWid[g_wk[k]] + gapW; } }
         else { float u = wAncL - ancGap; for (int k = g_wn - 1; k >= 0; k--) { u -= g_wWid[g_wk[k]]; g_wU[g_wk[k]] = u; u -= gapW; } }
     }
+    /* Slim uses the widget bar only for the single tray chevron. Paint it on the SAME
+       frosted plate as the app icons instead of a second dark-looking capsule. */
+    BOOL slimJoined = g_wn > 0 && cfg.wMerge && !g_wHub && !cfg.wSide && !cfg.dockSplit && !cfg.shelf;
+    float slimRight = barL + barW;
+    if (slimJoined) {
+        for (int k = 0; k < g_wn; k++) {
+            float wr = g_wU[g_wk[k]] + g_wWid[g_wk[k]];
+            if (wr > slimRight) slimRight = wr;
+        }
+    }
 
     GdipGraphicsClear(G_, 0);
     if (hda < 0.995f) {
@@ -6788,6 +6800,11 @@ static BOOL RenderFrame(void) {
         }
 
         if (noHint) { /* nothing to draw for the dock part */ }
+        else if (slimJoined) {
+            float px, py, pw, ph;
+            MapR(barL, barTop, slimRight - barL, M.barH, &px, &py, &pw, &ph);
+            DrawBar(G_, px, py, pw, ph, rad, tx, ty);
+        }
         else if (cfg.shelf) { if (!cfg.shelfFront) DrawShelf(G_, bx, by, bw, bh); }   /* the plate is replaced by the slab; icons stand in front of it */
         else {
             int nb = 0; for (int i = 0; i < n; i++) if (IsBrk(&items[i])) nb++;
@@ -6805,7 +6822,7 @@ static BOOL RenderFrame(void) {
         }
         if (n == 0 && !noHint) DrawCentered(G_, L"将应用 / 文件夹 / 网址拖到这里", g_font, bx, by, bw, bh, g_dark ? ARGBC(190, 255, 255, 255) : ARGBC(190, 40, 40, 40));
 
-        if (g_wn > 0 && cfg.wMerge && !g_wHub) {   /* merged: every widget lives in one capsule */
+        if (g_wn > 0 && cfg.wMerge && !g_wHub && !slimJoined) {   /* merged: every widget lives in one capsule */
             int wl = g_wk[0], wr = g_wk[g_wn - 1];
             float ux0 = g_wU[wl], ux1 = g_wU[wr] + g_wWid[wr];
             float dx0, dy0, dw0, dh0;
@@ -28956,8 +28973,6 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show) {
     if (mtx) CloseHandle(mtx);
     return 0;
 }
-
-
 
 
 
