@@ -6926,7 +6926,7 @@ static BOOL RenderFrame(void) {
         double _profIcons0 = SlimProfNow();
         /* Animated hover scales every icon each frame. High-quality bilinear is visually
            close to bicubic at these small scales and much cheaper in the GDI+ software path. */
-        GdipSetInterpolationMode(G_, 6);
+        GdipSetInterpolationMode(G_, 5);
         BOOL bAct = FALSE;
         for (int i = 0; i < n; i++) {
             Item *it = &items[i];
@@ -28907,8 +28907,6 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show) {
     if (mtx) CloseHandle(mtx);
     return 0;
 }
-
-
 
 
 
