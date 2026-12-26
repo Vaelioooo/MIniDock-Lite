@@ -1,4 +1,4 @@
-/*  MiniDock - tiny macOS-style dock for Windows (x64).  Made by Wangcy  (MIT License, see LICENSE)
+/*  MiniDock Lite - tiny macOS-style dock for Windows (x64).  Based on MiniDock by Wangcy (MIT License, see LICENSE)
  *  Pure Win32 + GDI+ flat API; portable; config stored next to the exe.
  */
 #define UNICODE
@@ -108,7 +108,7 @@ LZ(g_lzBth, "bthprops.cpl", BluetoothSetServiceState, LzErr)
 #define BI_ALPHABITFIELDS 6
 #endif
 
-#define APPVER L"4.1.0"
+#define APPVER L"1.0.0"   /* MiniDock Lite release version */
 #ifdef __clang__   /* structured exception guards (llvm-mingw / clang); other compilers just run the code unguarded */
 #define MD_TRY __try
 #define MD_CATCH __except (EXCEPTION_EXECUTE_HANDLER)
@@ -265,6 +265,7 @@ static const GUID MY_IID_IImageList = {0x46EB5926,0x582E,0x4017,{0x9F,0xDF,0xE8,
 #define CLS_BACK L"MiniDockBackdrop"
 #define T_TRIM2 77
 #define T_TWARM 78   /* v4.1.5: 启动后预热一次托盘清单，第一次打开面板就不是空的 */   /* v2.9.5: a trim shortly after a window (settings, launchpad, a pop-up) has been closed */
+#define T_TRAYINIT 79   /* tray registration runs after the first Dock frame, off the boot path */
 
 enum { T_FILE = 0, T_FOLDER = 1, T_URL = 2, T_SEP = 3, T_GROUP = 4, T_TRASH = 5, T_NOTE = 6, T_WIN = 7 };   /* T_WIN: one open document window (separate display) */
 enum { E_BOTTOM = 0, E_TOP = 1, E_LEFT = 2, E_RIGHT = 3 };
@@ -297,6 +298,7 @@ typedef struct {
     int iconSize, zoomSize, spacing, margin, pad, hPad, radius, opacity, blur;
     int zoom, theme, dots, labels, bounce, webApp, border, bgMode;
     int mode, reserve, edge, monitor, preview, showRunning, lock, hotkey;
+    int slimPreviewOff, slimMaxFull, slimWidgets;   /* one-time Slim defaults, persisted through g_tab */
     int dockOffset; /* signed percentage of available along-edge travel */
     int dotStyle, plateMode, plateTheme, plateOpacity, plateRadius, bgColor1, bgColor2, bgColor3, accentTone;
     int reflect, clock, folderFan, minAnim, notes, uiTheme, menuTheme;
@@ -468,7 +470,7 @@ static int winX, winY, winW, winH;      /* actual window rect */
 static int LW, LH;                      /* logical (horizontal-layout) size */
 static MONITORINFO g_mi;
 static GpImageAttributes *g_attr, *g_attrFade;
-static GpFont *g_font, *g_fontBold, *g_fTR, *g_fDR, *g_fDB, *g_fS, *g_fontTitle;
+static GpFont *g_font, *g_fontBold, *g_fTR, *g_fDR, *g_fDB, *g_fS, *g_fontTitle, *g_fontBrand;
 static GpFontFamily *g_fam;
 static GpStringFormat *g_fmtC, *g_fmtL, *g_fmtR;
 /* frosted background capture */
@@ -538,12 +540,14 @@ static void DrawRes(GpGraphics *g, float x, float y, float w, float h);
 static void DrawPowerWidget(GpGraphics *g, float x, float y, float w, float h);
 static void DrawDeskWidget(GpGraphics *g, float x, float y, float w, float h);
 static void DrawHicWidget(GpGraphics *g, float x, float y, float w, float h);
+static void DrawClockWidget(GpGraphics *G_, float cx0, float cy0, float cw0, float ch0);
 static ARGB UiAccent(void);
 static ARGB UiOnAccent(void);
 static ARGB WithA(ARGB c, float a);
 static void DrawMediaWidget(GpGraphics *g, float x, float y, float w, float h);
 static void ShowMediaPopup(void);
-static BOOL MdWidgetClick(float lx, float w);
+static BOOL MdWidgetClick(float lx, float w, float h);
+static BOOL MdWidgetDoubleClick(float lx, float w, float h);
 static void MIcoMedia(GpGraphics *g, float cx, float cy, float s, ARGB c);
 static void ToggleDesktopIcons(void);
 static void MIcoHic(GpGraphics *g, float cx, float cy, float s, ARGB c);
@@ -730,7 +734,7 @@ static void LogEvent(const WCHAR *event, DWORD value) {
 static void LogExport(HWND owner) {
     LogInit();
     if (!g_logPath[0] || GetFileAttributesW(g_logPath) == INVALID_FILE_ATTRIBUTES) {
-        MessageBoxW(owner, L"目前没有日志文件。请先在此页开启日志收集，复现问题后再导出。", L"MiniDock 日志", MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(owner, L"目前没有日志文件。请先在此页开启日志收集，复现问题后再导出。", L"MiniDock Lite 日志", MB_OK | MB_ICONINFORMATION);
         return;
     }
     WCHAR dst[MAX_PATH] = L"MiniDock-diagnostic.log";
@@ -738,16 +742,16 @@ static void LogExport(HWND owner) {
     of.lStructSize = sizeof of; of.hwndOwner = owner; of.lpstrFilter = L"日志文件 (*.log)\0*.log\0所有文件\0*.*\0";
     of.lpstrFile = dst; of.nMaxFile = MAX_PATH; of.lpstrDefExt = L"log";
     of.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
-    of.lpstrTitle = L"导出 MiniDock 诊断日志";
+    of.lpstrTitle = L"导出 MiniDock Lite 诊断日志";
     if (GetSaveFileNameW(&of)) {
-        if (CopyFileW(g_logPath, dst, FALSE)) MessageBoxW(owner, L"日志已导出。上传前请自行检查内容；日志不包含窗口标题、文档名称或输入内容。", L"MiniDock 日志", MB_OK | MB_ICONINFORMATION);
-        else MessageBoxW(owner, L"导出失败，请检查目标文件夹权限。", L"MiniDock 日志", MB_OK | MB_ICONWARNING);
+        if (CopyFileW(g_logPath, dst, FALSE)) MessageBoxW(owner, L"日志已导出。上传前请自行检查内容；日志不包含窗口标题、文档名称或输入内容。", L"MiniDock Lite 日志", MB_OK | MB_ICONINFORMATION);
+        else MessageBoxW(owner, L"导出失败，请检查目标文件夹权限。", L"MiniDock Lite 日志", MB_OK | MB_ICONWARNING);
     }
 }
 static void LogClear(HWND owner) {
     LogInit();
     if (!g_logPath[0]) return;
-    if (MessageBoxW(owner, L"确定清空已有诊断日志吗？", L"MiniDock 日志", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+    if (MessageBoxW(owner, L"确定清空已有诊断日志吗？", L"MiniDock Lite 日志", MB_YESNO | MB_ICONQUESTION) == IDYES) {
         HANDLE f = CreateFileW(g_logPath, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
         if (f != INVALID_HANDLE_VALUE) { CloseHandle(f); LogEvent(L"log-cleared", 0); }
     }
@@ -760,6 +764,7 @@ static const struct { const WCHAR *k; int *p; } g_tab[] = {
     { L"Bounce", &cfg.bounce }, { L"WebAppMode", &cfg.webApp }, { L"Border", &cfg.border }, { L"BgMode", &cfg.bgMode },
     { L"Mode", &cfg.mode }, { L"Reserve", &cfg.reserve }, { L"Edge", &cfg.edge }, { L"DockOffset", &cfg.dockOffset }, { L"Monitor", &cfg.monitor },
     { L"Preview", &cfg.preview }, { L"ShowRunning", &cfg.showRunning }, { L"Lock", &cfg.lock }, { L"Hotkey", &cfg.hotkey },
+    { L"SlimPreviewOff", &cfg.slimPreviewOff }, { L"SlimMaxFull", &cfg.slimMaxFull }, { L"SlimWidgets", &cfg.slimWidgets },
     { L"DotStyle", &cfg.dotStyle }, { L"PlateMode", &cfg.plateMode }, { L"PlateTheme", &cfg.plateTheme }, { L"PlateOpacity", &cfg.plateOpacity },
     { L"PlateRadius", &cfg.plateRadius }, { L"BgColor1", &cfg.bgColor1 }, { L"BgColor2", &cfg.bgColor2 }, { L"BgColor3", &cfg.bgColor3 },
     { L"AccentTone", &cfg.accentTone }, { L"Reflect", &cfg.reflect }, { L"Clock", &cfg.clock }, { L"FolderFan", &cfg.folderFan },
@@ -794,7 +799,7 @@ static void DefaultCfg(void) {
     cfg.iconSize = Sc(48); cfg.zoomSize = Sc(84); cfg.spacing = Sc(6); cfg.margin = Sc(8); cfg.pad = Sc(8); cfg.hPad = Sc(12);
     cfg.radius = Sc(18); cfg.opacity = 60; cfg.blur = 6;
     cfg.lpAppearance = cfg.widgetAppearance = cfg.deskAppearance = 2; cfg.sepScale = 1; cfg.zoom = 1; cfg.theme = 0; cfg.dots = 1; cfg.labels = 1; cfg.bounce = 1; cfg.webApp = 1; cfg.border = 1; cfg.bgMode = 2;
-    cfg.mode = 0; cfg.reserve = 0; cfg.edge = 0; cfg.dockOffset = 0; cfg.monitor = 0; cfg.preview = 1; cfg.showRunning = 1; cfg.lock = 0; cfg.hotkey = 1;
+    cfg.mode = 0; cfg.reserve = 0; cfg.edge = 0; cfg.dockOffset = 0; cfg.monitor = 0; cfg.preview = 0; cfg.showRunning = 1; cfg.lock = 0; cfg.hotkey = 1;
     cfg.dotStyle = 0; cfg.plateMode = 0; cfg.plateTheme = 2; cfg.plateOpacity = 100; cfg.plateRadius = 22; cfg.bgColor1 = -1; cfg.bgColor2 = -1; cfg.bgColor3 = -1; cfg.accentTone = 0;
     cfg.reflect = 0; cfg.clock = 0; cfg.folderFan = 1; cfg.minAnim = 1; cfg.notes = 0; cfg.uiTheme = 2; cfg.menuTheme = 2;
     cfg.borderColor = -1; cfg.borderWidth = 1; cfg.sepColor = -1; cfg.dotColor = -1; cfg.gradAngle = 90; cfg.gradA1 = 100; cfg.gradA2 = 100; cfg.gradA3 = 100;
@@ -989,6 +994,7 @@ static void RebuildDockFonts(void) {
     if (g_fDB) { GdipDeleteFont(g_fDB); g_fDB = NULL; }
     if (g_fS) { GdipDeleteFont(g_fS); g_fS = NULL; }
     if (g_fontTitle) { GdipDeleteFont(g_fontTitle); g_fontTitle = NULL; }
+    if (g_fontBrand) { GdipDeleteFont(g_fontBrand); g_fontBrand = NULL; }
     if (!g_fam && GdipCreateFontFamilyFromName(L"Microsoft YaHei UI", NULL, &g_fam) != 0) GdipGetGenericFontFamilySansSerif(&g_fam);
     if (g_fam) {
         GdipCreateFont(g_fam, (REAL)Sc(13), 0, 2, &g_font);
@@ -998,6 +1004,7 @@ static void RebuildDockFonts(void) {
         GdipCreateFont(g_fam, (REAL)Sc(13), 0, 2, &g_fDR);
         GdipCreateFont(g_fam, (REAL)Sc(10), 0, 2, &g_fS);
         GdipCreateFont(g_fam, (REAL)Sc(28), 1, 2, &g_fontTitle);   /* larger page titles, like the Windows Settings app */
+        GdipCreateFont(g_fam, (REAL)Sc(22), 1, 2, &g_fontBrand);   /* sidebar brand fits "MiniDock Lite" */
     }
     {   /* Win32 fonts for the dialogs and the settings window */
         NONCLIENTMETRICSW ncm = { sizeof ncm };
@@ -1055,24 +1062,39 @@ static void SlimSanitizeConfig(void) {
     g_slimPinMigrate = cfg.showRunning != 0;
     cfg.statusBar = 0; cfg.launchpad = 0; cfg.lpDock = 0;
     cfg.reflect = 0; cfg.dockSplit = 0; cfg.shelf = 0; cfg.grpFloat = 0;
-    cfg.clock = 0; cfg.notes = 0; cfg.badge = 0;
+    cfg.notes = 0; cfg.badge = 0;
     cfg.powerW = 0; cfg.battW = 0; cfg.imeW = 0; cfg.privW = 0;
     /* Keep one compact chevron in the Dock for the system-tray overflow / background apps. */
     cfg.trayW = 1; cfg.trayAll = 1; cfg.wDockGap = 0;
-    cfg.netW = 0; cfg.resMon = 0; cfg.ctrlCenter = 0; cfg.mediaW = 0; cfg.wxW = 0;
+    cfg.netW = 0; cfg.resMon = 0; cfg.ctrlCenter = 0; cfg.wxW = 0;
     cfg.notifyW = 0; cfg.focusW = 0; cfg.ttW = 0; cfg.hicW = 0; cfg.calCd = 0;
     /* Slim's dock is the desktop's persistent taskbar: always visible, reserving its
        strip, and replacing the native taskbar. Running-but-unpinned apps are not
        injected as temporary icons; the apps the user keeps are real pins. */
-    cfg.mode = 0; cfg.reserve = 1; cfg.maxNoDock = 0; cfg.wOnly = 0;
+    cfg.mode = 0; cfg.maxNoDock = 1; cfg.wOnly = 0;
+    /* Slim defaults: window previews off (they fight with media switching), and maximise fills the screen. */
+    if (!cfg.slimPreviewOff) {
+        cfg.preview = 0;
+        cfg.slimPreviewOff = 1;
+    }
+    if (!cfg.slimMaxFull) {
+        cfg.reserve = 0;
+        cfg.slimMaxFull = 1;
+    }
     if (!g_slimPinMigrate) cfg.showRunning = 0;
     cfg.tempSep = 0;
     cfg.taskHide = 2; cfg.taskTop = 0; cfg.taskPeek = 0; cfg.tbOn = 0;
     cfg.pinMenu = 0; cfg.mnNotes = 0; cfg.updChk = 0; cfg.updPre = 0;
-    cfg.mnAdd = 0; cfg.cmWg = 0; cfg.cmDc = 0; cfg.cmSb = 0;
+    cfg.mnAdd = 0; cfg.cmWg = 1; cfg.cmDc = 0; cfg.cmSb = 0;
     cfg.cmSep = 0; cfg.cmBar = 0;
     /* Slim launchpad: one clean grid of local apps. No category tabs or search-engine pills. */
     cfg.lpTabs = 0; cfg.engOn = 0;
+    /* Slim retains two Dock widgets: the clock and the SMTC media widget. Enable them once
+       on the first run of this build; the marker keeps later menu/settings toggles respected. */
+    if (cfg.slimWidgets < 2) {
+        cfg.clock = 1; cfg.mediaW = 1;
+        cfg.slimWidgets = 2;
+    }
 }
 static void LoadConfig(void) {
     DefaultCfg();
@@ -2801,11 +2823,11 @@ static void CopySection(const WCHAR *sec, const WCHAR *from, const WCHAR *to) {
 static void ExportConfig(HWND parent, int kind) {
     SaveNow();
     WCHAR f[MAX_PATH];
-    lstrcpyW(f, kind == 1 ? L"MiniDock设置参数.mdock" : kind == 2 ? L"MiniDock应用与图标.mdock" : L"MiniDock完整配置.mdock");
+    lstrcpyW(f, kind == 1 ? L"MiniDock Lite设置参数.mdock" : kind == 2 ? L"MiniDock Lite应用与图标.mdock" : L"MiniDock Lite完整配置.mdock");
     OPENFILENAMEW o;
     ZeroMemory(&o, sizeof o);
     o.lStructSize = sizeof o; o.hwndOwner = parent;
-    o.lpstrFilter = L"MiniDock 配置 (*.mdock)\0*.mdock\0";
+    o.lpstrFilter = L"MiniDock Lite 配置 (*.mdock)\0*.mdock\0";
     o.lpstrFile = f; o.nMaxFile = MAX_PATH; o.lpstrDefExt = L"mdock";
     o.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
     if (!GetSaveFileNameW(&o)) return;
@@ -2845,7 +2867,7 @@ static void ExportConfig(HWND parent, int kind) {
     }
     CloseHandle(h);
     DeleteFileW(tmp);
-    MessageBoxW(parent, L"已导出。", L"MiniDock", MB_OK | MB_ICONINFORMATION);
+    MessageBoxW(parent, L"已导出。", L"MiniDock Lite", MB_OK | MB_ICONINFORMATION);
 }
 
 static void ImportConfig(HWND parent) {
@@ -2853,13 +2875,13 @@ static void ImportConfig(HWND parent) {
     OPENFILENAMEW o;
     ZeroMemory(&o, sizeof o);
     o.lStructSize = sizeof o; o.hwndOwner = parent;
-    o.lpstrFilter = L"MiniDock 配置 (*.mdock)\0*.mdock\0";
+    o.lpstrFilter = L"MiniDock Lite 配置 (*.mdock)\0*.mdock\0";
     o.lpstrFile = f; o.nMaxFile = MAX_PATH; o.Flags = OFN_FILEMUSTEXIST;
     if (!GetOpenFileNameW(&o)) return;
     BYTE *b = NULL;
     DWORD n = 0;
     if (!ReadWhole(f, &b, &n) || n < 8 || memcmp(b, "MDK1", 4) != 0) {
-        MessageBoxW(parent, L"这不是有效的 MiniDock 配置文件。", L"MiniDock", MB_OK | MB_ICONWARNING);
+        MessageBoxW(parent, L"这不是有效的 MiniDock Lite 配置文件。", L"MiniDock Lite", MB_OK | MB_ICONWARNING);
         if (b) HeapFree(GetProcessHeap(), 0, b);
         return;
     }
@@ -2896,7 +2918,7 @@ static void ImportConfig(HWND parent) {
     }
     DeleteFileW(imp);
     ReloadConfigAll();
-    MessageBoxW(parent, L"已导入，图标已恢复。", L"MiniDock", MB_OK | MB_ICONINFORMATION);
+    MessageBoxW(parent, L"已导入，图标已恢复。", L"MiniDock Lite", MB_OK | MB_ICONINFORMATION);
 }
 
 /* ======================= geometry ======================= */
@@ -2939,6 +2961,17 @@ static BOOL g_widgetOrderLoaded;
 static int g_widgetPress = -1, g_widgetDrag = -1;
 static POINT g_widgetDown;
 static BOOL g_widgetWasDragged;
+/* Slim's two-tier Dock: icons stay centred on the main bar, clock/media live in a slim
+   secondary strip just above it.  Only bottom-edge horizontal docks use this layout. */
+static BOOL g_slimTwoTier;
+static float g_slimR2Y, g_slimR2H, g_slimR2W, g_slimR2L;
+/* Average luminance of the frosted Dock strip (0 = unset).  The liquid-glass
+   material keeps most of the desktop behind it, so text must follow the
+   backdrop instead of the fixed light/dark theme. */
+static int g_dockLuma = -1;
+static BOOL SlimInkDark(void) {
+    return (g_slimTwoTier && g_frost && g_dockLuma >= 0) ? (g_dockLuma >= 145) : !g_dark;
+}
 
 
 static void WidgetOrderLoad(void) {
@@ -3019,15 +3052,8 @@ static void CalcMetrics(void) {
     M.barH = M.S + 2 * M.pad + 4 + (g_reflIn ? g_reflH : 0);
     g_clockW = 0;
     if (cfg.clock) {
-        BOOL hasT = cfg.clockShow != 2, hasD = cfg.clockShow != 1;
-        if (Horiz()) {
-            int wt = hasT ? Sc(cfg.clockSec ? 92 : 74) : 0, wd = 0;
-            if (hasD) { wd = cfg.dateFmt == 0 ? Sc(cfg.clockWeek ? 166 : 124) : Sc(cfg.clockWeek ? 146 : 110); { WCHAR cd[48]; if (CalCountdown(cd, 48)) wd += Sc(24) + Sc(11) * (int)wcslen(cd); } }
-            g_clockW = cfg.clockShow == 3 ? wt + wd + Sc(14) : (wt > wd ? wt : wd);   /* one line: time and date side by side */
-        } else {
-            int nl = (hasT ? 1 : 0) + (hasD ? (cfg.clockWeek ? 2 : 1) : 0);
-            g_clockW = Sc(nl * 21 + 14);
-        }
+        /* Slim: the Dock clock is just HH:MM. */
+        g_clockW = Horiz() ? Sc(74) : Sc(35);
     }
     g_wn = 0;
     {
@@ -3047,7 +3073,7 @@ static void CalcMetrics(void) {
             else if (ord == W_BATT && cfg.battW) { g_wWid[W_BATT] = (int)(M.barH * ((cfg.wideMask & (1 << W_BATT)) ? 2.15f : 0.72f)); g_wk[g_wn++] = W_BATT; }
             else if (ord == W_IME && cfg.imeW) { g_wWid[W_IME] = (int)(M.barH * 0.72f); g_wk[g_wn++] = W_IME; }
             else if (ord == W_PRIV && cfg.privW) { g_wWid[W_PRIV] = (int)(M.barH * 0.72f); g_wk[g_wn++] = W_PRIV; }
-            else if (ord == W_MEDIA && cfg.mediaW) { g_wWid[W_MEDIA] = (int)(M.barH * (cfg.mdWide ? 2.3f : 0.72f)); g_wk[g_wn++] = W_MEDIA; }
+            else if (ord == W_MEDIA && cfg.mediaW) { g_wWid[W_MEDIA] = (int)(M.barH * 3.6f); g_wk[g_wn++] = W_MEDIA; }
             else if (ord == W_WEATHER && cfg.wxW) { g_wWid[W_WEATHER] = (int)(M.barH * ((cfg.wideMask & (1 << W_WEATHER)) ? 1.9f : 0.86f)); g_wk[g_wn++] = W_WEATHER; }
             else if (ord == W_FOCUS && cfg.focusW) { g_wWid[W_FOCUS] = (int)(M.barH * 0.72f); g_wk[g_wn++] = W_FOCUS; }
             else if (ord == W_HIC && cfg.hicW) { g_wWid[W_HIC] = (int)(M.barH * 0.72f); g_wk[g_wn++] = W_HIC; }
@@ -3081,11 +3107,19 @@ static void CalcMetrics(void) {
     } else {
         for (int k = 0; k < g_wn; k++) g_ce += (float)g_wWid[g_wk[k]] + wg;
     }
+    /* Slim two-tier layout: the app icons keep the middle of the screen; the clock, tray
+       chevron and media strip sit in a narrow strip above them. */
+    g_slimTwoTier = (cfg.edge == E_BOTTOM) && g_wn > 0 && cfg.wMerge && !g_wHub && !cfg.wSide && !cfg.dockSplit && !cfg.shelf;
+    if (g_slimTwoTier) g_ce = 0;
     float over = (M.Z - M.S - M.pad > 0 ? M.Z - M.S - M.pad : 0) + M.S * 0.55f + 34 + 8;
     if (!Horiz()) over += 170;
     M.overhang = over;
     float w = wb * fit + (M.Z - M.S) * 6 + M.S + 260 + g_ce;
     if (nItems == 0) w = wb + 260;
+    if (g_slimTwoTier) {
+        float r2w = fmaxf(wb * fit, (float)Sc(640));
+        if (w < r2w + 24) w = r2w + 24;
+    }
     if (w > along) w = along;
     M.lw = (int)w;
     M.lh = (int)(M.barH + over + M.margin) + 2;
@@ -3173,7 +3207,7 @@ static void SetupAppBar(BOOL on, int thick) {
     g_abKey = sres ? key : 0;   /* a failed SETPOS must be retried, not cached as done */
 }
 
-static int DockReserveThick(void) { return (int)ceilf(M.barH + M.margin) + Sc(6); }   /* v2.9.7+: the whole dock height (bar + margin + reflection) plus a little air: with the old +4 a maximised window still overlapped the dock's edge */
+static int DockReserveThick(void) { return (int)ceilf(M.barH + M.margin + (g_slimTwoTier ? Sc(6) + Sc(34) + Sc(4) : 0)) + Sc(6); }   /* v2.9.7+: the whole dock height (bar + margin + reflection) plus a little air; Slim adds its secondary strip */
 static void GrpBarSync(void);
 static RECT g_fbBase;
 static BOOL g_fbSaved, g_fbOn;
@@ -3220,6 +3254,7 @@ static void ApplyTaskbar(void);
    works the same whether the taskbar is visible, auto-hidden or permanently hidden, and it does not
    depend on the Shell accepting our AppBar (it can answer ABM_NEW/SETPOS with 0). */
 static int SbReservedTopFor(const RECT *mon);   /* status bar: the strip it keeps at the top of a monitor */
+static BOOL g_booting = TRUE;   /* startup work-area writes skip the synchronous shell broadcast; later changes still notify */
 static void ApplyWorkArea(void) {
     /* Permanent taskbar hiding must restore the full monitor work area even when the Dock itself
        auto-hides.  Reserve only the Dock strip when the user explicitly asks for it. */
@@ -3270,7 +3305,10 @@ static void ApplyWorkArea(void) {
             if (cnt >= 4) return;
             cnt++;
         }
-        if (SystemParametersInfoW(SPI_SETWORKAREA, 0, &wa, SPIF_SENDCHANGE)) { g_waCur = wa; g_waSet = TRUE; }   /* v2.9.4: broadcast, so the shell's snap logic learns the new work area at once */
+        /* v4.1.0: during start-up the broadcast waits for every top-level window to process WM_SETTINGCHANGE
+           (hundreds of ms with a browser open). The work area itself is already set here; the AppBar
+           notification and the first normal layout pass let the shell catch up after the Dock is on screen. */
+        if (SystemParametersInfoW(SPI_SETWORKAREA, 0, &wa, g_booting ? 0 : SPIF_SENDCHANGE)) { g_waCur = wa; g_waSet = TRUE; }   /* later: broadcast, so the shell's snap logic learns the new work area at once */
     }
 }static void RestoreWorkArea(void) {
     if (g_waSet && g_waBaseSaved) { SystemParametersInfoW(SPI_SETWORKAREA, 0, &g_waBase, 0); g_waSet = FALSE; }
@@ -3521,7 +3559,12 @@ static BOOL UpdateFrostNow(void) {
         int tr = g_dark ? 26 : 248, tg = g_dark ? 27 : 249, tb = g_dark ? 32 : 252;
         int tt = (g_dark ? 105 : 140) * (cfg.opacity > 100 ? 100 : cfg.opacity) / 100;
         GlassFilter(g_fbits, w, h, lg ? LgRadius(sc) : (cfg.blur < 1 ? 1 : cfg.blur), lg ? 340 : 300, tr, tg, tb, lg ? tt * 34 / 100 : tt);
-        for (int i = 0; i < w * h; i++) hs = (hs ^ (g_fbits[i * 4] >> 2)) * 16777619u;
+        long long lsum = 0;
+        for (int i = 0; i < w * h; i++) {
+            hs = (hs ^ (g_fbits[i * 4] >> 2)) * 16777619u;
+            lsum += 29LL * g_fbits[i * 4] + 150LL * g_fbits[i * 4 + 1] + 77LL * g_fbits[i * 4 + 2];
+        }
+        g_dockLuma = (int)(lsum / ((long long)w * h * 256));
     }
     BOOL ch = hs != g_fhash;
     g_fhash = hs;
@@ -3541,6 +3584,119 @@ static BOOL BootQuiet(void) {
     static ULONGLONG tShell;
     if (!tShell) tShell = up;
     return up - tShell < 1800;   /* v2.9.3: a short settle time only - the glass material must be there as early as possible */
+}
+/* ---- v4.1.6: Wallpaper Engine boot hand-off ----
+   Both the Dock and Wallpaper Engine start from the user's Run key. The Dock itself must never wait for it,
+   but its frosted backdrop should not grab a half-built desktop either. At login we defer only the backdrop
+   grab until wallpaper64 has had a moment to paint, then force one fresh grab. If Wallpaper Engine has no
+   Run entry we can start its --silent mode ourselves (never a second copy when one is already running). */
+static BOOL WeFindProc(DWORD *ageMs) {
+    HANDLE sn = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (sn == INVALID_HANDLE_VALUE) return FALSE;
+    PROCESSENTRY32W pe; pe.dwSize = sizeof pe;
+    BOOL found = FALSE; DWORD age = 60000;
+    if (Process32FirstW(sn, &pe)) do {
+        if (!lstrcmpiW(pe.szExeFile, L"wallpaper64.exe") || !lstrcmpiW(pe.szExeFile, L"wallpaper32.exe")) {
+            found = TRUE;
+            HANDLE hp = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pe.th32ProcessID);
+            if (hp) {
+                FILETIME ct, et, kt, ut; FILETIME nowf; GetSystemTimeAsFileTime(&nowf);
+                if (GetProcessTimes(hp, &ct, &et, &kt, &ut)) {
+                    ULARGE_INTEGER a, b; a.LowPart = nowf.dwLowDateTime; a.HighPart = nowf.dwHighDateTime;
+                    b.LowPart = ct.dwLowDateTime; b.HighPart = ct.dwHighDateTime;
+                    if (a.QuadPart > b.QuadPart) {
+                        ULONGLONG d = (a.QuadPart - b.QuadPart) / 10000ULL;
+                        age = d > 600000 ? 600000 : (DWORD)d;
+                    }
+                }
+                CloseHandle(hp);
+            }
+            break;
+        }
+    } while (Process32NextW(sn, &pe));
+    CloseHandle(sn);
+    if (ageMs) *ageMs = age;
+    return found;
+}
+static BOOL WeRunEntry(WCHAR *exe, DWORD n) {
+    HKEY k; BOOL ok = FALSE;
+    if (exe && n) exe[0] = 0;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, RUNKEY, 0, KEY_READ, &k) == ERROR_SUCCESS) {
+        WCHAR v[1024]; DWORD sz = sizeof v, typ = 0;
+        if (RegQueryValueExW(k, L"WallpaperEngine", NULL, &typ, (BYTE *)v, &sz) == ERROR_SUCCESS && (typ == REG_SZ || typ == REG_EXPAND_SZ)) {
+            WCHAR *p = v; while (*p == L' ' || *p == L'"') p++;
+            WCHAR *q = p; while (*q && *q != L'"' && *q != L' ') q++;
+            *q = 0;
+            WCHAR ex[MAX_PATH]; ExpandEnvironmentStringsW(p, ex, MAX_PATH);
+            if (exe && n && GetFileAttributesW(ex) != INVALID_FILE_ATTRIBUTES) lstrcpynW(exe, ex, n);
+            ok = TRUE;
+        }
+        RegCloseKey(k);
+    }
+    return ok;
+}
+static BOOL WeFindExe(WCHAR *exe, DWORD n) {
+    if (WeRunEntry(exe, n)) { if (exe && n && exe[0] && GetFileAttributesW(exe) != INVALID_FILE_ATTRIBUTES) return TRUE; }
+    /* Steam's own path, then the Steam uninstall entry, are reliable even without the Run value. */
+    HKEY k; WCHAR root[MAX_PATH]; DWORD sz = sizeof root, typ = 0;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", 0, KEY_READ, &k) == ERROR_SUCCESS) {
+        if (RegQueryValueExW(k, L"SteamPath", NULL, &typ, (BYTE *)root, &sz) == ERROR_SUCCESS && (typ == REG_SZ || typ == REG_EXPAND_SZ)) {
+            WCHAR p[MAX_PATH + 64];
+            const WCHAR *leaf[2] = { L"\\steamapps\\common\\wallpaper_engine\\wallpaper64.exe", L"\\steamapps\\common\\wallpaper_engine\\wallpaper32.exe" };
+            for (int i = 0; i < 2; i++) { wsprintfW(p, L"%s%s", root, leaf[i]); if (GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES) { lstrcpynW(exe, p, n); RegCloseKey(k); return TRUE; } }
+        }
+        RegCloseKey(k);
+    }
+    const WCHAR *ukey[2] = { L"SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Steam App 431960", L"SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Steam App 431960" };
+    for (int i = 0; i < 2; i++) {
+        if (RegOpenKeyExW(HKEY_LOCAL_MACHINE, ukey[i], 0, KEY_READ, &k) == ERROR_SUCCESS) {
+            WCHAR dir[MAX_PATH]; DWORD s2 = sizeof dir, t2 = 0;
+            if (RegQueryValueExW(k, L"InstallLocation", NULL, &t2, (BYTE *)dir, &s2) == ERROR_SUCCESS) {
+                WCHAR p[MAX_PATH + 64];
+                const WCHAR *leaf[2] = { L"\\wallpaper64.exe", L"\\wallpaper32.exe" };
+                for (int j = 0; j < 2; j++) { wsprintfW(p, L"%s%s", dir, leaf[j]); if (GetFileAttributesW(p) != INVALID_FILE_ATTRIBUTES) { lstrcpynW(exe, p, n); RegCloseKey(k); return TRUE; } }
+            }
+            RegCloseKey(k);
+        }
+    }
+    return FALSE;
+}
+static BOOL WeLaunchOnce(void) {
+    WCHAR exe[MAX_PATH];
+    if (!WeFindExe(exe, MAX_PATH)) return FALSE;
+    WCHAR cmd[MAX_PATH + 40]; wsprintfW(cmd, L"\"%s\" -silent", exe);
+    STARTUPINFOW si; ZeroMemory(&si, sizeof si); si.cb = sizeof si;
+    PROCESS_INFORMATION pi;
+    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) return FALSE;
+    CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
+    return TRUE;
+}
+static BOOL WeSettling(void) {
+    if (GetTickCount64() > 180000ULL) return FALSE;   /* only a login-time start needs the hand-off */
+    static int settled, launched;
+    static ULONGLONG t0;
+    static BOOL armed;
+    if (settled) return FALSE;
+    if (!t0) t0 = GetTickCount64();
+    ULONGLONG elapsed = GetTickCount64() - t0;
+    DWORD age = 0;
+    BOOL proc = WeFindProc(&age);
+    WCHAR runExe[MAX_PATH]; BOOL hasRun = WeRunEntry(runExe, MAX_PATH);
+    if (proc) {
+        if (age < 4500 && elapsed < 15000) { armed = TRUE; return TRUE; }
+        settled = 1;
+        if (armed) { armed = FALSE; g_frostLast = 0; g_frostForce = TRUE; }
+        return FALSE;
+    }
+    if (hasRun) {
+        if (elapsed < 6000) { armed = TRUE; return TRUE; }
+        settled = 1; return FALSE;
+    }
+    if (!launched) { launched = 1; if (WeLaunchOnce()) { armed = TRUE; return TRUE; } }
+    if (launched == 1 && elapsed < 15000) { armed = TRUE; return TRUE; }
+    settled = 1;
+    if (armed) { armed = FALSE; g_frostLast = 0; g_frostForce = TRUE; }
+    return FALSE;
 }
 static BOOL ForeignCoversScreen(void) {
     HWND fg = GetForegroundWindow();
@@ -3562,9 +3718,16 @@ static BOOL UpdateFrostNow(void);
 static BOOL UpdateFrost(void) {
     DWORD now = GetTickCount();
     if (g_fanOpen) return FALSE;   /* a backdrop grab (screen copy + blur + capture-affinity toggling) in the middle of the fan animation was the visible hitch / flicker */
-    if (BootQuiet() || ForeignCoversScreen()) { g_frostForce = FALSE; return FALSE; }
-    DWORD gap = (DWORD)(cfg.frostHold < 1 ? 1 : cfg.frostHold > 10 ? 10 : cfg.frostHold) * 1000;
-    if (!g_frostForce && g_frostLast && now - g_frostLast < gap - gap / 5) return FALSE;
+    if (WeSettling()) return FALSE;   /* v4.1.6: login-time hand-off with Wallpaper Engine (first Dock frame is unaffected) */
+    /* A fullscreen app normally freezes the backdrop (never grab a game / video while the dock is hidden).
+       When the user peeks or summons the dock over it, though, the dock IS on screen and its glass must
+       show the fullscreen content behind it - otherwise the old snapshot or a solid fallback looks opaque. */
+    BOOL peekOverFull = gFsPeek && !gFsHidden && !gFsTgt;
+    if (BootQuiet() || (ForeignCoversScreen() && !peekOverFull)) { g_frostForce = FALSE; return FALSE; }
+    /* Slim: keep the glass close to live. Capturing the small dock strip is cheap and the
+       blurred content is still only re-rasterised when its hash actually changes. */
+    DWORD gap = 300;
+    if (!g_frostForce && g_frostLast && now - g_frostLast < gap - 60) return FALSE;
     g_frostForce = FALSE; g_frostLast = now;
     return UpdateFrostNow();
 }
@@ -4014,9 +4177,10 @@ static int ItemOfKey(DWORD key) {
     return -1;
 }
 
-/* Chromium-based browsers other than Chrome / Edge (Tabbit and similar) own their frame and GPU surfaces: forcing DWM transitions off,
-   photographing them with PrintWindow or hiding them behind an animation overlay could crash them when they were restored, so these
-   windows are only ever minimised and restored the plain Windows way. */
+/* Chromium shells other than Chrome / Edge / QQ / WeChat own their frame and GPU surfaces and relayout like a browser.
+   "Dock-only minimise" no longer moves or resizes their real HWND: they get the same snapshot ghost animation when a photo
+   is available, and a plain transition-free minimise + Dock-icon bounce when it is not. Restoring them is still done
+   without adding WS_EX_LAYERED to their real window (that used to crash some Electron shells). */
 static BOOL IsFragileWindow(HWND h) {
     static HWND cacheW[24]; static BYTE cacheV[24]; static int cacheN;
     if (!h) return FALSE;
@@ -4039,7 +4203,7 @@ static void DisableTransitions(HWND h, BOOL on) {
     int i;
     for (i = 0; i < g_nfdis; i++) if (g_fdis[i] == h) break;
     if (on) {
-        if (i < g_nfdis || IsFragileWindow(h)) return;
+        if (i < g_nfdis) return;
         if (g_nfdis >= 128) {   /* recycle the oldest entry: foreground windows keep arriving */
             if (IsWindow(g_fdis[0])) { BOOL t0 = FALSE; DwmSetWindowAttribute(g_fdis[0], 3, &t0, sizeof t0); }
             memmove(&g_fdis[0], &g_fdis[1], sizeof(HWND) * 127);
@@ -5322,7 +5486,7 @@ static void GameListAction(HWND h, BOOL markNon) {
     WCHAR exe[MAX_PATH] = L"";
     if (f && IsWindow(f)) ExeOfWindow(f, exe);
     const WCHAR *nm = PathFindFileNameW(exe);
-    if (!nm || !nm[0]) { MessageBoxW(h, L"没有找到可识别的前台程序。请先切换到目标程序，再打开 MiniDock 设置。", L"游戏模式", MB_OK | MB_ICONINFORMATION); return; }
+    if (!nm || !nm[0]) { MessageBoxW(h, L"没有找到可识别的前台程序。请先切换到目标程序，再打开 MiniDock Lite 设置。", L"游戏模式", MB_OK | MB_ICONINFORMATION); return; }
     LoadGames();
     const WCHAR *msg = L"";
     if (!markNon) {
@@ -5362,6 +5526,7 @@ static void FsWatch(void) {
         GetCursorPos(&mp);
         RECT mr = g_mi.rcMonitor;
         BOOL peek = FALSE;
+        BOOL wasPeek = gFsPeek;
         if (kind == 1) {   /* media / browser fullscreen only: the pointer must rest at the very edge */
             int band = Sc(3);
             BOOL along = (mp.x >= winX - Sc(4) && mp.x < winX + winW + Sc(4));
@@ -5390,6 +5555,7 @@ static void FsWatch(void) {
                 SetWindowPos(g_hwnd, DockZ(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                 Kick();
             }
+            if ((!wasPeek || kindChanged) && cfg.bgMode == 2 && !EcoActive()) UpdateFrostForce();
             if (kindChanged) { UpdateGeometry(); Kick(); }
             return;
         }
@@ -5753,6 +5919,7 @@ static float MapActualToBase(float mx) {
 
 static int HitIndex(float u, float v) {
     if (gHideCur > 0.5f) return -1;
+    if (g_slimTwoTier && v >= g_slimR2Y - 4 && v <= g_slimR2Y + g_slimR2H + 4) return -1;   /* the secondary strip sits above the icon bar; its widgets own this band */
     if (v < barTop - M.Z - 16 || v > LH) return -1;
     for (int i = 0; i < nItems; i++)
         if (items[i].cur > 1 && u >= slotL[i] - M.g / 2 && u < slotR[i] + M.g / 2) return i;
@@ -6472,37 +6639,10 @@ typedef struct { WCHAR t[96]; int grp; } ClkLine;
 static int ClockLines(ClkLine *L) {
     SYSTEMTIME st;
     GetLocalTime(&st);
-    static const WCHAR *wk[7] = { L"日", L"一", L"二", L"三", L"四", L"五", L"六" };
-    BOOL hasT = cfg.clockShow != 2, hasD = cfg.clockShow != 1, comp = !Horiz();
-    ClkLine T, D[2];
-    int nd = 0, n = 0;
-    ZeroMemory(&T, sizeof T); ZeroMemory(D, sizeof D);
-    if (cfg.clockSec) wsprintfW(T.t, L"%02d:%02d:%02d", st.wHour, st.wMinute, st.wSecond);
-    else wsprintfW(T.t, L"%02d:%02d", st.wHour, st.wMinute);
-    if (hasD) {
-        if (comp) {   /* vertical dock: short date, weekday on its own line */
-            if (cfg.dateFmt == 0) wsprintfW(D[0].t, L"%d月%d日", st.wMonth, st.wDay);
-            else if (cfg.dateFmt == 1) wsprintfW(D[0].t, L"%02d/%02d", st.wMonth, st.wDay);
-            else wsprintfW(D[0].t, L"%02d-%02d", st.wMonth, st.wDay);
-            nd = 1;
-            if (cfg.clockWeek) { wsprintfW(D[1].t, L"周%s", wk[st.wDayOfWeek]); nd = 2; }
-        } else {
-            if (cfg.dateFmt == 0) wsprintfW(D[0].t, L"%d年%d月%d日", st.wYear, st.wMonth, st.wDay);
-            else if (cfg.dateFmt == 1) wsprintfW(D[0].t, L"%04d/%02d/%02d", st.wYear, st.wMonth, st.wDay);
-            else wsprintfW(D[0].t, L"%04d-%02d-%02d", st.wYear, st.wMonth, st.wDay);
-            if (cfg.clockWeek) { lstrcatW(D[0].t, L" 周"); lstrcatW(D[0].t, wk[st.wDayOfWeek]); }
-            nd = 1;
-        }
-        if (!comp) { WCHAR cd[48]; if (CalCountdown(cd, 48)) { lstrcatW(D[0].t, L"  ·  "); lstrcatW(D[0].t, cd); } }   /* the countdown of the pinned special day */
-        for (int i = 0; i < nd; i++) D[i].grp = 1;
-    }
-    if (cfg.clockShow == 3 && !comp && hasD) {   /* time and date in one line */
-        lstrcatW(T.t, L"   "); lstrcatW(T.t, D[0].t); T.t[95] = 0;
-        L[n++] = T; return n;
-    }
-    if (hasT && hasD && cfg.clockOrder) { for (int i = 0; i < nd; i++) L[n++] = D[i]; L[n++] = T; }
-    else { if (hasT) L[n++] = T; for (int i = 0; i < nd; i++) L[n++] = D[i]; }
-    return n;
+    /* Slim: keep only the 24-hour time; no date, weekday, countdown or seconds. */
+    wsprintfW(L[0].t, L"%02d:%02d", st.wHour, st.wMinute);
+    L[0].grp = 1;
+    return 1;
 }
 
 static float Damp(float f, float k) { return 1.f - powf(1.f - f, k); }   /* frame-rate independent easing */
@@ -6595,7 +6735,7 @@ static void DrawShelf(GpGraphics *G_, float bx, float by, float bw, float bh) {
 static BOOL g_gapHot, g_gapDrag;
 static int g_gapX0, g_gapPct0;
 static BOOL GapZone(float u, float v, float *cx) {
-    if (!Horiz() || g_wn <= 0) return FALSE;
+    if (g_slimTwoTier || !Horiz() || g_wn <= 0) return FALSE;
     float l, r;
     if (!cfg.wSide) { l = barL + barW + Sc(3); r = g_wU[g_wk[0]] - Sc(3); }
     else { int k = g_wn - 1; l = g_wU[g_wk[k]] + g_wWid[g_wk[k]] + Sc(3); r = barL - Sc(3); }
@@ -6605,6 +6745,7 @@ static BOOL GapZone(float u, float v, float *cx) {
     return TRUE;
 }
 static void DrawGapHandle(GpGraphics *G_) {
+    if (g_slimTwoTier) return;
     float cx, cy = barTop + M.barH / 2, l, r;
     if (!cfg.wSide) { l = barL + barW + Sc(3); r = g_wU[g_wk[0]] - Sc(3); } else { int k = g_wn - 1; l = g_wU[g_wk[k]] + g_wWid[g_wk[k]] + Sc(3); r = barL - Sc(3); }
     if (r - l < Sc(4)) return;
@@ -6626,6 +6767,26 @@ static void DrawWBar(GpGraphics *G_, float bx, float by, float bw, float bh, flo
     if (cfg.wOpOn) cfg.opacity = cfg.wOp;
     DrawBar(G_, bx, by, bw, bh, rad, tx, ty);
     cfg.opacity = keep;
+}
+static void DrawClockWidget(GpGraphics *G_, float cx0, float cy0, float cw0, float ch0) {
+    ClkLine L[4];
+    int nl = ClockLines(L);
+    int cc = !cfg.clockColOn ? (cfg.wColorOn ? (g_dark ? cfg.wFillD : cfg.wFillL) : -1) : (g_dark ? cfg.clockColDark : cfg.clockColLight);   /* off: follow the widget fill colour (personalisation) */
+    BOOL inkDark = SlimInkDark();
+    ARGB tc = cc >= 0 ? ARGBC(255, GetRValue(cc), GetGValue(cc), GetBValue(cc)) : (inkDark ? ARGBC(245, 24, 26, 34) : ARGBC(245, 240, 240, 245));
+    ARGB tc2 = cc >= 0 ? ARGBC(215, GetRValue(cc), GetGValue(cc), GetBValue(cc)) : (inkDark ? ARGBC(205, 45, 48, 60) : ARGBC(200, 220, 220, 228));
+    float lh = (ch0 - 8) / (nl > 0 ? nl : 1);
+    for (int k = 0; k < nl; k++) {
+        BOOL tl = L[k].grp == 0;
+        GpFont *f = tl ? (Horiz() ? (cfg.clockBoldT ? g_fontBold : g_fTR) : (cfg.clockBoldT ? g_fDB : g_fDR)) : (cfg.clockBoldD ? g_fDB : g_fDR);
+        DrawCentered(G_, L[k].t, f, cx0, cy0 + 4 + k * lh, cw0, lh, tl ? tc : tc2);
+        if (k > 0 && L[k].grp != L[k - 1].grp) {   /* thin divider between the time half and the date half */
+            GpPen *lp;
+            GdipCreatePen1(inkDark ? ARGBC(95, 60, 60, 70) : ARGBC(90, 255, 255, 255), 1.f, 2, &lp);
+            GdipDrawLine(G_, lp, cx0 + cw0 * 0.14f, cy0 + 4 + k * lh, cx0 + cw0 * 0.86f, cy0 + 4 + k * lh);
+            GdipDeletePen(lp);
+        }
+    }
 }
 static BOOL RenderFrame(void) {
     if (!g_hwnd || !g_g) return FALSE;
@@ -6770,7 +6931,31 @@ static BOOL RenderFrame(void) {
         float gapW = (g + 6) * (float)(cfg.widgetCompact < 5 ? 5 : cfg.widgetCompact > 100 ? 100 : cfg.widgetCompact) / 100.f;
         if (gapW < Sc(2)) gapW = (float)Sc(2);
         float ancGap = (g + 6) * (float)(cfg.wDockGap < 0 ? 0 : cfg.wDockGap > 300 ? 300 : cfg.wDockGap) / 100.f;   /* app dock <-> widgets, its own setting */
-        if (g_wHub && g_wn > 0) {
+        if (g_slimTwoTier) {
+            /* Icons keep the centre of the main bar; widgets get their own narrow strip above it.
+               Media takes the flexible left side, clock + tray sit right-aligned. */
+            float r2h = (float)Sc(34), r2w = baseW;
+            if (r2w < (float)Sc(640)) r2w = (float)Sc(640);
+            if (r2w > LW - 8.f) r2w = LW - 8.f;
+            g_slimR2H = r2h; g_slimR2W = r2w;
+            g_slimR2L = (LW - r2w) * 0.5f;
+            g_slimR2Y = barTop - (float)Sc(6) - r2h;
+            float innerL = g_slimR2L + (float)Sc(10), innerR = g_slimR2L + r2w - (float)Sc(10);
+            float rightW = 0; int nRight = 0;
+            for (int k = 0; k < g_wn; k++) { int id = g_wk[k]; if (id == W_MEDIA) continue; rightW += g_wWid[id]; nRight++; }
+            if (nRight > 1) rightW += gapW * (nRight - 1);
+            float rx = innerR - rightW;
+            float mediaR = innerR - rightW - (nRight > 0 ? gapW : 0);
+            for (int k = 0; k < g_wn; k++) {
+                int id = g_wk[k];
+                if (id == W_MEDIA) {
+                    g_wU[id] = innerL;
+                    float mw = mediaR - innerL;
+                    if (mw < (float)Sc(160)) mw = (float)Sc(160);
+                    g_wWid[id] = (int)mw;
+                } else { g_wU[id] = rx; rx += g_wWid[id] + gapW; }
+            }
+        } else if (g_wHub && g_wn > 0) {
             float u = cfg.wSide ? (wAncL - ancGap - M.barH) : (wAncR + ancGap);
             for (int k = 0; k < g_wn; k++) g_wU[g_wk[k]] = u;
         } else if (!cfg.wSide) { float u = wAncR + ancGap; for (int k = 0; k < g_wn; k++) { g_wU[g_wk[k]] = u; u += g_wWid[g_wk[k]] + gapW; } }
@@ -6778,7 +6963,7 @@ static BOOL RenderFrame(void) {
     }
     /* Slim uses the widget bar only for the single tray chevron. Paint it on the SAME
        frosted plate as the app icons instead of a second dark-looking capsule. */
-    BOOL slimJoined = g_wn > 0 && cfg.wMerge && !g_wHub && !cfg.wSide && !cfg.dockSplit && !cfg.shelf;
+    BOOL slimJoined = g_wn > 0 && cfg.wMerge && !g_wHub && !cfg.wSide && !cfg.dockSplit && !cfg.shelf && !g_slimTwoTier;
     float slimRight = barL + barW;
     if (slimJoined) {
         for (int k = 0; k < g_wn; k++) {
@@ -6822,7 +7007,7 @@ static BOOL RenderFrame(void) {
         }
         if (n == 0 && !noHint) DrawCentered(G_, L"将应用 / 文件夹 / 网址拖到这里", g_font, bx, by, bw, bh, g_dark ? ARGBC(190, 255, 255, 255) : ARGBC(190, 40, 40, 40));
 
-        if (g_wn > 0 && cfg.wMerge && !g_wHub && !slimJoined) {   /* merged: every widget lives in one capsule */
+        if (g_wn > 0 && cfg.wMerge && !g_wHub && !slimJoined && !g_slimTwoTier) {   /* merged: every widget lives in one capsule */
             int wl = g_wk[0], wr = g_wk[g_wn - 1];
             float ux0 = g_wU[wl], ux1 = g_wU[wr] + g_wWid[wr];
             float dx0, dy0, dw0, dh0;
@@ -6843,7 +7028,7 @@ static BOOL RenderFrame(void) {
             float q = cw0 * 0.16f, gapq = cw0 * 0.10f, gx = cx0 + cw0*0.5f - q - gapq*0.5f, gy = cy0 + ch0*0.5f - q - gapq*0.5f;
             FillRR(G_, hc, gx, gy, q, q, q*0.28f); FillRR(G_, hc, gx+q+gapq, gy, q, q, q*0.28f);
             FillRR(G_, hc, gx, gy+q+gapq, q, q, q*0.28f); FillRR(G_, hc, gx+q+gapq, gy+q+gapq, q, q, q*0.28f);
-        } else for (int wk2 = 0; wk2 < g_wn; wk2++) {
+        } else if (!g_slimTwoTier) for (int wk2 = 0; wk2 < g_wn; wk2++) {
             int wid = g_wk[wk2];
             float cx0, cy0, cw0, ch0;
             MapR(g_wU[wid], barTop, (float)g_wWid[wid], M.barH, &cx0, &cy0, &cw0, &ch0);
@@ -6874,22 +7059,27 @@ static BOOL RenderFrame(void) {
             }
             if (wid == W_MODE) { DrawMode(G_, cx0, cy0, cw0, ch0); continue; }
             if (wid == W_TRAY) { DrawTray(G_, cx0, cy0, cw0, ch0); continue; }
-            ClkLine L[4];
-            int nl = ClockLines(L);
-            int cc = !cfg.clockColOn ? (cfg.wColorOn ? (g_dark ? cfg.wFillD : cfg.wFillL) : -1) : (g_dark ? cfg.clockColDark : cfg.clockColLight);   /* off: follow the widget fill colour (personalisation) */
-            ARGB tc = cc >= 0 ? ARGBC(255, GetRValue(cc), GetGValue(cc), GetBValue(cc)) : (g_dark ? ARGBC(245, 240, 240, 245) : ARGBC(245, 30, 30, 36));
-            ARGB tc2 = cc >= 0 ? ARGBC(215, GetRValue(cc), GetGValue(cc), GetBValue(cc)) : (g_dark ? ARGBC(200, 220, 220, 228) : ARGBC(200, 60, 60, 70));
-            float lh = (ch0 - 8) / (nl > 0 ? nl : 1);
-            for (int k = 0; k < nl; k++) {
-                BOOL tl = L[k].grp == 0;
-                GpFont *f = tl ? (Horiz() ? (cfg.clockBoldT ? g_fontBold : g_fTR) : (cfg.clockBoldT ? g_fDB : g_fDR)) : (cfg.clockBoldD ? g_fDB : g_fDR);
-                DrawCentered(G_, L[k].t, f, cx0, cy0 + 4 + k * lh, cw0, lh, tl ? tc : tc2);
-                if (k > 0 && L[k].grp != L[k - 1].grp) {   /* thin divider between the time half and the date half */
-                    GpPen *lp;
-                    GdipCreatePen1(g_dark ? ARGBC(90, 255, 255, 255) : ARGBC(95, 60, 60, 70), 1.f, 2, &lp);
-                    GdipDrawLine(G_, lp, cx0 + cw0 * 0.14f, cy0 + 4 + k * lh, cx0 + cw0 * 0.86f, cy0 + 4 + k * lh);
-                    GdipDeletePen(lp);
-                }
+            DrawClockWidget(G_, cx0, cy0, cw0, ch0);
+        }
+        if (g_slimTwoTier) {   /* Slim's narrow secondary strip: clock / tray / media above the centred app bar */
+            float r2rad = rad;
+            if (r2rad > g_slimR2H * 0.5f) r2rad = g_slimR2H * 0.5f;
+            float sx, sy, sw, sh;
+            MapR(g_slimR2L, g_slimR2Y, g_slimR2W, g_slimR2H, &sx, &sy, &sw, &sh);
+            DrawWBar(G_, sx, sy, sw, sh, r2rad, tx, ty);
+            for (int wk2 = 0; wk2 < g_wn; wk2++) {
+                int wid = g_wk[wk2];
+                float cx0, cy0, cw0, ch0;
+                MapR(g_wU[wid], g_slimR2Y, (float)g_wWid[wid], g_slimR2H, &cx0, &cy0, &cw0, &ch0);
+                if (g_wHov == wid) FillRR(G_, SlimInkDark() ? ARGBC(34, 0, 0, 0) : ARGBC(46, 255, 255, 255), cx0 + 1.5f, cy0 + 1.5f, cw0 - 3.f, ch0 - 3.f, r2rad > 0 ? r2rad : 8.f);
+                g_wScr[wid].left = winX + (int)(cx0 + tx); g_wScr[wid].top = winY + (int)(cy0 + ty);
+                g_wScr[wid].right = g_wScr[wid].left + (int)cw0; g_wScr[wid].bottom = g_wScr[wid].top + (int)ch0;
+                if (wid == W_MEDIA) DrawMediaWidget(G_, cx0, cy0, cw0, ch0);
+                else if (wid == W_CLOCK) DrawClockWidget(G_, cx0, cy0, cw0, ch0);
+                else if (wid == W_TRAY) DrawTray(G_, cx0, cy0, cw0, ch0);
+                else if (wid == W_NOTIFY) DrawNotify(G_, cx0, cy0, cw0, ch0);
+                else if (wid == W_BATT) DrawBattWidget(G_, cx0, cy0, cw0, ch0);
+                else if (wid == W_NET) DrawNetWidget(G_, cx0, cy0, cw0, ch0);
             }
         }
 
@@ -6997,25 +7187,6 @@ static BOOL RenderFrame(void) {
         if (bAct) anim = TRUE;
 
         if (pendOn) DrawBubbleAt(G_, pendTip, pendR[0], pendR[1], pendR[2], pendR[3]);
-        {   /* tooltip: follows the pointer from icon to icon, fades in and out */
-            static int labIdx = -1;
-            static float labA;
-            BOOL labOk = hot >= 0 && cfg.labels && !g_pv && items[hot].type != T_SEP && hover && gapIdx < 0 && items[hot].cur > 1 && !gMenuOpen;
-            if (labOk) labIdx = hot;
-            float lt = labOk ? 1.f : 0.f;
-            if (!cfg.labelFade) labA = lt;
-            else if (fabsf(lt - labA) > 0.01f) { labA += (lt - labA) * Damp(labOk ? 0.35f : 0.30f, dk); anim = TRUE; }
-            else labA = lt;
-            if (!labOk && labA <= 0.f) labIdx = -1;
-            if (labIdx >= 0 && labIdx < n && labA > 0.02f && items[labIdx].type != T_SEP && items[labIdx].cur > 1 && !g_pv && !gMenuOpen) {
-                float ix, iy, iw, ih;
-                MapR(slotL[labIdx], iconBottom - items[labIdx].cur, items[labIdx].cur * Asp(&items[labIdx]), items[labIdx].cur, &ix, &iy, &iw, &ih);
-                g_bubbleA = labA;
-                DrawBubbleAt(G_, items[labIdx].name, ix, iy, iw, ih);
-                g_bubbleA = 1.f;
-            }
-        }
-
         GdipResetWorldTransform(G_);
         if (cfg.shelf && cfg.shelfFront) DrawShelf(G_, bx, by, bw, bh);   /* the slab in front of the icons */
         if ((g_gapHot || g_gapDrag) && Horiz() && g_wn > 0) DrawGapHandle(G_);
@@ -8269,7 +8440,7 @@ static HBITMAP pvBg;   /* blurred backdrop for the window list */
 static int pvBgW, pvBgH;
 static HTHUMBNAIL pvTh[10];
 static WCHAR pvTitle[10][96];
-static RECT pvCell[10], pvClose[10];
+static RECT pvCell[10], pvClose[10], pvImg[10];
 static int pvN, pvHot = -1, pvCloseHot = -1, pvList;
 
 typedef struct { const Item *it; DWORD key; BOOL isUrl; BOOL exact; WCHAR exe[MAX_PATH]; int n; } PvCtx;
@@ -8354,60 +8525,70 @@ static LRESULT CALLBACK PvProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             }
             EndPaint(h, &ps);
             return 0;
-        }        HBRUSH bg = CreateSolidBrush(g_dark ? RGB(36, 37, 43) : RGB(246, 247, 251));
+        }
+        /* Compact preview card (v3.3.2): the thumbnail is the hero, with one small caption row underneath.
+           Geometry matches ShowPreview(): pvImg = thumbnail, pvClose = small X in the caption row, pvCell = whole card cell. */
+        HBRUSH bg = CreateSolidBrush(g_dark ? RGB(48, 50, 62) : RGB(250, 251, 255));
         FillRect(dc, &rc, bg);
         DeleteObject(bg);
         SetBkMode(dc, TRANSPARENT);
-        SelectObject(dc, g_uiFont);
-        SetTextColor(dc, g_dark ? RGB(238, 238, 243) : RGB(30, 30, 34));
+        HFONT pf = g_uiFont;
         for (int i = 0; i < pvN; i++) {
-            if (i == pvHot) {
-                HBRUSH hb = CreateSolidBrush(g_dark ? RGB(62, 64, 74) : RGB(222, 226, 238));
-                HPEN pn = (HPEN)GetStockObject(NULL_PEN);
-                SelectObject(dc, hb); SelectObject(dc, pn);
-                RoundRect(dc, pvCell[i].left - Sc(4), pvCell[i].top - Sc(4), pvCell[i].right + Sc(4), pvCell[i].bottom + Sc(4), Sc(12), Sc(12));
-                DeleteObject(hb);
+            RECT im = pvImg[i];
+            if (pvShot[i]) {
+                HDC mdc = CreateCompatibleDC(dc);
+                HGDIOBJ ob = SelectObject(mdc, pvShot[i]);
+                SetStretchBltMode(dc, HALFTONE);
+                SetBrushOrgEx(dc, 0, 0, NULL);
+                StretchBlt(dc, im.left, im.top, im.right - im.left, im.bottom - im.top,
+                           mdc, 0, 0, pvShotW[i], pvShotH[i], SRCCOPY);
+                SelectObject(mdc, ob);
+                DeleteDC(mdc);
+            } else {
+                HICON wi = WinIconSafe(pvWin[i], ICON_SMALL2);
+                if (!wi) wi = (HICON)GetClassLongPtrW(pvWin[i], GCLP_HICONSM);
+                int iz = Sc(48);
+                int ix = (im.left + im.right) / 2 - iz / 2, iy = (im.top + im.bottom) / 2 - iz / 2;
+                if (wi) DrawIconEx(dc, ix, iy, wi, iz, iz, 0, NULL, DI_NORMAL);
             }
-            {   /* close button, top right of every window cell */
+            RECT cap = { im.left, im.bottom + Sc(3), im.right, pvCell[i].bottom };
+            HICON ci = WinIconSafe(pvWin[i], ICON_SMALL2);
+            if (!ci) ci = WinIconSafe(pvWin[i], ICON_SMALL);
+            if (!ci) ci = (HICON)GetClassLongPtrW(pvWin[i], GCLP_HICONSM);
+            int ciz = Sc(12), tx = cap.left;
+            if (ci && ciz > 0) {
+                DrawIconEx(dc, cap.left, (cap.top + cap.bottom) / 2 - ciz / 2, ci, ciz, ciz, 0, NULL, DI_NORMAL);
+                tx += ciz + Sc(6);
+            }
+            RECT tr = { tx, cap.top, cap.right - Sc(26), cap.bottom };
+            HGDIOBJ of = SelectObject(dc, pf);
+            SetTextColor(dc, g_dark ? RGB(246, 247, 251) : RGB(32, 34, 42));
+            DrawTextW(dc, pvTitle[i], -1, &tr, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_LEFT);
+            SelectObject(dc, of);
+            {   /* small close button, right end of the caption row */
                 RECT cr = pvClose[i];
                 int cx = (cr.left + cr.right) / 2, cy = (cr.top + cr.bottom) / 2, rr = Sc(8);
                 if (i == pvCloseHot) {
                     HBRUSH hb = CreateSolidBrush(RGB(232, 76, 70));
-                    SelectObject(dc, hb); SelectObject(dc, GetStockObject(NULL_PEN));
-                    Ellipse(dc, cx - rr - Sc(2), cy - rr - Sc(2), cx + rr + Sc(2), cy + rr + Sc(2));
+                    HGDIOBJ ob = SelectObject(dc, hb), op = SelectObject(dc, GetStockObject(NULL_PEN));
+                    Ellipse(dc, cx - rr, cy - rr, cx + rr + 1, cy + rr + 1);
+                    SelectObject(dc, ob); SelectObject(dc, op);
                     DeleteObject(hb);
                 }
-                HPEN xp = CreatePen(PS_SOLID, 2, i == pvCloseHot ? RGB(255, 255, 255) : (g_dark ? RGB(190, 192, 202) : RGB(100, 104, 118)));
+                HPEN xp = CreatePen(PS_SOLID, Sc(1), i == pvCloseHot ? RGB(255, 255, 255) : (g_dark ? RGB(208, 212, 224) : RGB(104, 108, 122)));
                 HGDIOBJ op = SelectObject(dc, xp);
-                int a = Sc(4);
+                int a = Sc(3) + 1;
                 MoveToEx(dc, cx - a, cy - a, NULL); LineTo(dc, cx + a + 1, cy + a + 1);
                 MoveToEx(dc, cx - a, cy + a, NULL); LineTo(dc, cx + a + 1, cy - a - 1);
                 SelectObject(dc, op); DeleteObject(xp);
             }
-            {   /* snapshot of the real window content (replaces the DWM thumbnail) */
-                RECT th2 = pvCell[i];
-                th2.top += Sc(24);
-                th2.bottom -= Sc(24);
-                InflateRect(&th2, -Sc(4), -Sc(4));
-                if (pvShot[i]) {
-                    HDC mdc = CreateCompatibleDC(dc);
-                    HGDIOBJ ob = SelectObject(mdc, pvShot[i]);
-                    SetStretchBltMode(dc, HALFTONE);
-                    SetBrushOrgEx(dc, 0, 0, NULL);
-                    StretchBlt(dc, th2.left, th2.top, th2.right - th2.left, th2.bottom - th2.top,
-                               mdc, 0, 0, pvShotW[i], pvShotH[i], SRCCOPY);
-                    SelectObject(mdc, ob);
-                    DeleteDC(mdc);
-                } else {
-                    HICON wi = WinIconSafe(pvWin[i], ICON_SMALL2);
-                    if (!wi) wi = (HICON)GetClassLongPtrW(pvWin[i], GCLP_HICONSM);
-                    int iz = Sc(48);
-                    int ix = (th2.left + th2.right) / 2 - iz / 2, iy = (th2.top + th2.bottom) / 2 - iz / 2;
-                    if (wi) DrawIconEx(dc, ix, iy, wi, iz, iz, 0, NULL, DI_NORMAL);
-                }
-            }
-            RECT tr = { pvCell[i].left, pvCell[i].bottom - Sc(22), pvCell[i].right, pvCell[i].bottom };
-            DrawTextW(dc, pvTitle[i], -1, &tr, DT_SINGLELINE | DT_END_ELLIPSIS | DT_CENTER | DT_VCENTER);
+        }
+        {   /* quiet frame; brightens a touch while the card is hovered */
+            HPEN bp = CreatePen(PS_SOLID, Sc(1), g_dark ? (pvHot >= 0 ? RGB(132, 138, 160) : RGB(86, 90, 108)) : (pvHot >= 0 ? RGB(170, 178, 200) : RGB(218, 222, 236)));
+            HGDIOBJ ob = SelectObject(dc, GetStockObject(NULL_BRUSH)), op = SelectObject(dc, bp);
+            RoundRect(dc, 1, 1, rc.right - 1, rc.bottom - 1, Sc(15), Sc(15));
+            SelectObject(dc, ob); SelectObject(dc, op);
+            DeleteObject(bp);
         }
         EndPaint(h, &ps);
         return 0;
@@ -8523,24 +8704,27 @@ static void ShowPreview(int idx) {
     if (c.n == 0) return;
     if (c.n > 1 && cfg.pvList) { ShowPreviewList(idx, c.n); return; }
     pvN = c.n;
-    int tw = Sc(200), th = Sc(125), lab = Sc(24), gap = Sc(12), pad = Sc(12), hdr = Sc(24);
+    /* Compact card: the preview is the hero, the caption is one small line under it. */
+    int tw = Sc(200), th = Sc(125), lab = Sc(22), gap = Sc(10), pad = Sc(6), capGap = Sc(3);
     if (pvN > 4) { tw = Sc(160); th = Sc(100); gap = Sc(8); }   /* up to 10 cells must still fit on screen */
     {   int maxW = (g_mi.rcMonitor.right - g_mi.rcMonitor.left) - Sc(24);
         while (tw > Sc(90) && (pad * 2 + pvN * tw + (pvN - 1) * gap + Sc(8)) > maxW) { tw -= Sc(6); th = tw * 125 / 200; } }
-    int W = pad * 2 + pvN * tw + (pvN - 1) * gap + Sc(8), H = pad * 2 + hdr + th + lab + Sc(8);
+    int W = pad * 2 + pvN * tw + (pvN - 1) * gap, H = pad * 2 + th + capGap + lab;
     RECT ir;
     IconScreenRect(idx, &ir);
     int px, py;
     PopupNearIcon(&ir, W, H, &px, &py);
-    HWND h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, CLS_PV, L"", WS_POPUP, px, py, W, H, NULL, NULL, g_inst, NULL);
+    HWND h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED, CLS_PV, L"", WS_POPUP, px, py, W, H, NULL, NULL, g_inst, NULL);
     if (!h) { pvN = 0; return; }
     g_pv = h;
-    SetWindowRgn(h, CreateRoundRectRgn(0, 0, W + 1, H + 1, Sc(22), Sc(22)), TRUE);
+    SetLayeredWindowAttributes(h, 0, 236, LWA_ALPHA);   /* slightly translucent glass card */
+    SetWindowRgn(h, CreateRoundRectRgn(0, 0, W + 1, H + 1, Sc(16), Sc(16)), TRUE);
     int thumbs = 0;
     for (int i = 0; i < pvN; i++) {
-        int x = pad + Sc(4) + i * (tw + gap), y = pad + Sc(4);
-        pvCell[i].left = x; pvCell[i].top = y; pvCell[i].right = x + tw; pvCell[i].bottom = y + hdr + th + lab;
-        pvClose[i].left = x + tw - hdr + Sc(2); pvClose[i].top = y; pvClose[i].right = x + tw; pvClose[i].bottom = y + hdr;
+        int x = pad + i * (tw + gap), y = pad;
+        pvImg[i].left = x; pvImg[i].top = y; pvImg[i].right = x + tw; pvImg[i].bottom = y + th;
+        pvCell[i].left = x; pvCell[i].top = y; pvCell[i].right = x + tw; pvCell[i].bottom = y + th + capGap + lab;
+        pvClose[i].left = x + tw - Sc(24); pvClose[i].top = y + th + capGap; pvClose[i].right = x + tw; pvClose[i].bottom = y + th + capGap + lab;
         pvTh[i] = NULL;
         pvShot[i] = NULL; pvShotW[i] = pvShotH[i] = 0;
         /* DWM thumbnail first: it is the live window content, scaled correctly inside the cell.
@@ -8567,7 +8751,7 @@ static void ShowPreview(int idx) {
                 tp.rcSource.left = 0; tp.rcSource.top = 0; tp.rcSource.right = ss.cx; tp.rcSource.bottom = ss.cy;
             }
             tp.fSourceClientAreaOnly = FALSE;
-            tp.rcDestination.left = x + (tw - dw) / 2; tp.rcDestination.top = y + hdr + (th - dh) / 2;
+            tp.rcDestination.left = pvImg[i].left + (tw - dw) / 2; tp.rcDestination.top = pvImg[i].top + (th - dh) / 2;
             tp.rcDestination.right = tp.rcDestination.left + dw; tp.rcDestination.bottom = tp.rcDestination.top + dh;
             tp.fVisible = TRUE; tp.opacity = 255;
             DwmUpdateThumbnailProperties(pvTh[i], &tp);
@@ -10151,7 +10335,7 @@ static LRESULT CALLBACK WebBrowserProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             }
         } else if (id == IDOK) {
             if (c->choice == 4 && (!c->custom[0] || GetFileAttributesW(c->custom) == INVALID_FILE_ATTRIBUTES)) {
-                MessageBoxW(h, L"请先选择有效的浏览器 EXE 文件。", L"MiniDock", MB_OK | MB_ICONINFORMATION); return 0;
+                MessageBoxW(h, L"请先选择有效的浏览器 EXE 文件。", L"MiniDock Lite", MB_OK | MB_ICONINFORMATION); return 0;
             }
             c->ok = 1; c->done = 1; DestroyWindow(h);
         } else if (id == IDCANCEL) { c->done = 1; DestroyWindow(h); }
@@ -10355,7 +10539,7 @@ static BOOL ShortcutDialog(HWND parent, Item *out) {
         }
         if (BuildItem(out, path)) { lstrcpynW(out->args, args, 260); ok = TRUE; }
     }
-    if (!ok) { MessageBoxW(parent, L"找不到这个位置，请检查路径或网址是否正确。", L"MiniDock", MB_OK | MB_ICONWARNING); return FALSE; }
+    if (!ok) { MessageBoxW(parent, L"找不到这个位置，请检查路径或网址是否正确。", L"MiniDock Lite", MB_OK | MB_ICONWARNING); return FALSE; }
     if (c.name[0]) { lstrcpynW(out->name, c.name, 128); CleanName(out->name); }
     StrTrimW(c.icon, L" \t\"");
     if (c.icon[0]) {
@@ -10842,7 +11026,7 @@ static BOOL SnGpuStart(const SnapEnt *se, const RECT *U) {
     GP_REL(g_sn.sf);
     if (!GpUploadTo(g_sn.dc, g_sn.ctx, &g_sn.sf, se->bw, se->bh, se->bits, se->bw * 4)) { GP_REL(g_sn.sf); return FALSE; }
     for (int i = 0; i < SNAP_STRIPS; i++) V_SetContent(g_sn.v[i], g_sn.sf);
-    g_sn.on = TRUE; g_sn.shown = FALSE; g_sn.N = 0;
+    g_sn.on = TRUE; g_sn.shown = FALSE; g_sn.N = 0; g_sn.last = GetTickCount();
     return TRUE;
 }
 /* one frame: strip i shows source rows [i/N, (i+1)/N) scaled to width sw2[i], from y = ey[i] to ey[i+1] */
@@ -11178,13 +11362,15 @@ static void SnapPlay(SnapRun *r, HWND ov, const RECT *win, const RECT *icon, int
     for (;;) {
         QueryPerformanceCounter(&t);
         float el = (float)((double)(t.QuadPart - t0.QuadPart) * 1000.0 / (double)fq.QuadPart) / ms;
-        if (el >= 1.f) break;
+        /* Unfold: by 99% the eased frame is already within a pixel of the real window, so hand over there.
+           That leaves one whole refresh interval for the restore hand-off instead of racing its tail. */
+        if (el >= (dir ? 0.99f : 1.f)) break;
         float k = AnimEase(el);
         SnapFrame(r, ov, win, icon, dir ? 1.f - k : k);
         if (FAILED(DwmFlush())) Sleep(2);
         AnimPumpMouseMessages();
     }
-    SnapFrame(r, ov, win, icon, dir ? 0.f : 1.f);
+    if (!dir) SnapFrame(r, ov, win, icon, 1.f);
     AnimPumpMouseMessages();
     timeEndPeriod(1);
     SetThreadPriority(GetCurrentThread(), oldPrio);
@@ -11215,7 +11401,6 @@ static void CapPoll(void) {
 static void PreCapture(HWND w) {
     if (!w || !g_hwnd || !MinAnimActive() || cfg.minStyle != 1 || g_anim || g_animBusy || HideAmt() > 0.5f) return;
     if (!IsWindow(w) || IsIconic(w) || !IsWindowVisible(w) || w == g_hwnd || w == g_hset || w == g_sb || w == g_lpWnd || !IsAppWindow(w)) return;
-    if (IsFragileWindow(w)) return;
     if (g_minPreSnapValid && g_minPreSnapWnd == w && GetTickCount() - g_minPreTick < 250) return;
     HWND old = g_minPreSnapWnd;
     SnapFree(&g_minPreSnap);
@@ -11223,7 +11408,22 @@ static void PreCapture(HWND w) {
     g_minPreSnapWnd = g_minPreSnapValid ? w : NULL;
     g_minPreTick = GetTickCount();
     if (old && old != w && IsWindow(old)) DisableTransitions(old, FALSE);
-    if (g_minPreSnapValid) { DisableTransitions(w, TRUE); SetTimer(g_hwnd, T_PREFREE, 5000, NULL); }   /* the window photo can be as large as the screen: it is refreshed while the pointer is at the caption buttons and let go soon after */
+    if (g_minPreSnapValid) {
+        /* Warm the composition device + strip tree while the pointer is still on the caption button.
+           Without this the first minimise after an idle period paid ~200 ms building them after the
+           real window was already gone, so the window blinked out before its ghost appeared. */
+        if (!g_sn.on && !g_sn.failed) {
+            int widx = ItemOfWin(w);
+            if (widx >= 0) {
+                RECT warmIcon = { 0 }, warmU;
+                IconScreenRect(widx, &warmIcon);
+                UnionRect(&warmU, &g_minPreSnapVis, &warmIcon);
+                InflateRect(&warmU, 4, 4);
+                (void)SnGpuStart(&g_minPreSnap, &warmU);
+            }
+        }
+        DisableTransitions(w, TRUE); SetTimer(g_hwnd, T_PREFREE, 5000, NULL);
+    }   /* the window photo can be as large as the screen: it is refreshed while the pointer is at the caption buttons and let go soon after */
     else DisableTransitions(w, FALSE);
 }
 /* Where is the minimise button? DWM reports the caption-button strip (min / max / close - Windows always draws
@@ -11241,7 +11441,7 @@ static BOOL SnapMinimize(HWND w, int idx, const RECT *icon) {
         ZeroMemory(&g_minPreSnap, sizeof g_minPreSnap);
         g_minPreSnapValid = FALSE;
         g_minPreSnapWnd = NULL;
-    } else if (!SnapGrab(w, &tmp, &vis)) return FALSE;
+    } else if (!SnapGrab(w, &tmp, &vis)) { return FALSE; }
     WINDOWPLACEMENT original = { sizeof original };
     BOOL havePl = GetWindowPlacement(w, &original);
     UnionRect(&U, &vis, icon);
@@ -11304,9 +11504,12 @@ static BOOL SnapRestore(HWND w, int idx, const RECT *icon) {
     InvalidateRect(w, NULL, FALSE); UpdateWindow(w); DwmFlush();
     SetWindowPos(ov, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
     SnapPlay(&run, ov, &vis, icon, 1);
+    /* Hand the finished frame straight to the real window in the same vblank interval:
+       the extra DwmFlush here used to hold the ghost one whole refresh longer than every
+       other frame, which read as a tiny hitch at the end of the unfold. */
     SetLayeredWindowAttributes(w, 0, 255, LWA_ALPHA);
-    DwmFlush();
     if (weLayer) { LONG ex1 = GetWindowLongW(w, GWL_EXSTYLE); if (ex1 & WS_EX_LAYERED) SetWindowLongW(w, GWL_EXSTYLE, ex1 & ~WS_EX_LAYERED); RedrawWindow(w, NULL, NULL, RDW_INVALIDATE | RDW_FRAME | RDW_ALLCHILDREN | RDW_UPDATENOW); }   /* only when the window is layered already: this call used to turn every restored window into a layered one (a repaint flash) */
+    ShowWindow(ov, SW_HIDE);
     DestroyWindow(ov);
     SnapRunFree(&run);
     SnapFree(se);
@@ -11320,10 +11523,13 @@ static BOOL SnapRestore(HWND w, int idx, const RECT *icon) {
 /* click on a window: minimised -> restore, frontmost -> minimise, behind others -> bring to front */
 static void ToggleWindowIdxCore(HWND w, int idx) {
     LogEvent(IsIconic(w) ? L"window-restore-request" : L"window-toggle-request", (DWORD)(idx < 0 ? 0 : idx));
-    if (IsFragileWindow(w)) {   /* plain minimise / restore, no snapshot, no overlay, no transition switch */
+    if (IsFragileWindow(w) && IsIconic(w)) {   /* never layer / resize an Electron shell on the way back: plain restore, no snapshot ghost */
         SnapEnt *fse = SnapFind(w); if (fse) SnapFree(fse);
-        if (IsIconic(w)) { ShowWindow(w, SW_RESTORE); SetForegroundWindow(w); }
-        else { HWND fg0 = GetForegroundWindow(); if (fg0 && (fg0 == w || GetAncestor(fg0, GA_ROOT) == w)) ShowWindow(w, SW_MINIMIZE); else SetForegroundWindow(w); }
+        WINDOWPLACEMENT fp = { sizeof fp };
+        BOOL fmax = GetWindowPlacement(w, &fp) && (fp.flags & WPF_RESTORETOMAXIMIZED);
+        RestoreWindowForAnimation(w, fmax);
+        SetForegroundWindow(w);
+        DisableTransitions(w, FALSE);
         return;
     }
     RECT icon = { 0, 0, 0, 0 };
@@ -11331,15 +11537,17 @@ static void ToggleWindowIdxCore(HWND w, int idx) {
     BOOL snapOk = MinAnimActive() && idx >= 0 && !g_anim && !g_animBusy && (icon.right - icon.left) > 4 && (icon.bottom - icon.top) > 4;
     BOOL snapAvail = snapOk && cfg.minStyle == 1 && SnapFind(w) != NULL;   /* 已有最小化快照：恢复也走同一张快照，比例一致 */
     if (IsIconic(w)) {
-        if (snapAvail && SnapRestore(w, idx, &icon)) return;
+        if (snapAvail && !IsFragileWindow(w) && SnapRestore(w, idx, &icon)) return;
         if (MinAnimActive() && cfg.minStyle == 1) {
             /* Genie is an exclusive mode: if a snapshot cannot be restored, restore plainly;
                never substitute the old compress/fly animation. */
+            SnapEnt *fse = SnapFind(w); if (fse) SnapFree(fse);
             WINDOWPLACEMENT plain = { sizeof plain };
             BOOL maxPlain = GetWindowPlacement(w, &plain) && (plain.flags & WPF_RESTORETOMAXIMIZED);
             RestoreWindowForAnimation(w, maxPlain);
             SetForegroundWindow(w);
             DisableTransitions(w, FALSE);
+            if (idx >= 0 && idx < nItems && cfg.bounce) { items[idx].bounce = GetTickCount() | 1; Kick(); }
             return;
         }
         RECT target = {0};
@@ -11399,7 +11607,19 @@ static void ToggleWindowIdxCore(HWND w, int idx) {
     } else {
         HWND fg = GetForegroundWindow();
         if (fg && (fg == w || GetAncestor(fg, GA_ROOT) == w)) {
-            if (snapOk && cfg.minStyle == 1 && SnapMinimize(w, idx, &icon)) return;
+            if (snapOk && cfg.minStyle == 1) {
+                if (SnapMinimize(w, idx, &icon)) return;
+                /* Genie never moves the real window. If no photo could be taken (protected/GPU-only window),
+                   minimise without a DWM transition and let the Dock icon bounce stand in for the animation:
+                   the window must never fly to the native taskbar. */
+                WINDOWPLACEMENT original = { sizeof original };
+                BOOL havePlacement = GetWindowPlacement(w, &original);
+                DisableTransitions(w, TRUE);
+                g_selfMin = w; g_selfMinTick = GetTickCount();
+                CommitMinimizeKeepPlacement(w, havePlacement ? &original : NULL);
+                if (idx >= 0 && idx < nItems && cfg.bounce) { items[idx].bounce = GetTickCount() | 1; Kick(); }
+                return;
+            }
             /* 没有可用快照时不再“直接消失”：三种模式统一走 FlyBegin 缩放/飞入动画 */
             RECT r;
             WINDOWPLACEMENT original = { sizeof original };
@@ -11490,11 +11710,10 @@ static BOOL g_minUseSnap;
 static void CALLBACK MinProc(HWINEVENTHOOK hk, DWORD ev, HWND w, LONG idObj, LONG idChild, DWORD tid, DWORD ms) {
     if (ev != EVENT_SYSTEM_MINIMIZESTART || idObj != OBJID_WINDOW || !w || g_anim || g_animBusy || !MinAnimActive() || HideAmt() > 0.5f) return;
     if (w == g_selfMin && GetTickCount() - g_selfMinTick < 3000) { g_selfMin = NULL; return; }
-    if (!IsAppWindow(w) || w == g_hwnd || w == g_hset) return;
-    if (IsFragileWindow(w)) return;   /* Tabbit and other Chromium shells: leave the system minimise alone */
+    if (!IsAppWindow(w) || w == g_hwnd || w == g_hset) { return; }
     { WCHAR cn[32]; GetClassNameW(w, cn, 32); if (!wcsncmp(cn, L"Chrome_WidgetWin_", 17)) {   /* a real minimise leaves the window iconic; hide-to-tray (close button) does not */
         WCHAR ex[MAX_PATH]; ex[0] = 0; ExeOfWindow(w, ex);
-        if (!IsIconic(w) || IsQQExeName(ex) || IsWeChatExeName(ex)) return; } }   /* their close button hides to the tray (also MINIMIZESTART); the snapshot of a GPU-composited window is empty */
+        if (!IsIconic(w) || IsQQExeName(ex) || IsWeChatExeName(ex)) { return; } } }   /* their close button hides to the tray (also MINIMIZESTART); the snapshot of a GPU-composited window is empty */
     int idx = ItemOfWin(w);
     if (idx < 0) {
         /* 没有固定图标的应用（例如资源管理器窗口）也要走 Dock 飞入动画：
@@ -11527,14 +11746,14 @@ static void CALLBACK MinProc(HWINEVENTHOOK hk, DWORD ev, HWND w, LONG idObj, LON
             idx = bi;
         }
     }
-    if (idx < 0) return;
+    if (idx < 0) { return; }
     RECT r;
-    if (!WindowShownRect(w, &r)) return;
+    if (!WindowShownRect(w, &r)) { return; }
     g_minPlacement.length = sizeof g_minPlacement;
     g_minPlacementValid = GetWindowPlacement(w, &g_minPlacement);
     /* Capture before hiding the real HWND. PrintWindow on a hidden HWND often returns an empty/black
        bitmap, which made the Genie effect fail and fall through to a different animation. */
-    BOOL snapMode = (cfg.minStyle == 1); g_minUseSnap = snapMode;
+    BOOL snapMode = (cfg.minStyle == 1); g_minUseSnap = FALSE;
     BOOL snapReady = !snapMode;
     if (snapMode) {
         snapReady = g_minPreSnapValid && g_minPreSnapWnd == w && GetTickCount() - g_minPreTick < 8000;
@@ -11546,12 +11765,15 @@ static void CALLBACK MinProc(HWINEVENTHOOK hk, DWORD ev, HWND w, LONG idObj, LON
             if (g_minPreSnapValid) { g_minPreSnapWnd = w; g_minPreTick = GetTickCount(); snapReady = TRUE; }
         }
     }
+    g_minUseSnap = snapMode && snapReady;
     /* Keep the blocking frame loop out of this WinEvent callback. */
     if (MinAnimActive()) DisableTransitions(w, TRUE);
     RECT icon;
     IconScreenRect(idx, &icon);
-    BOOL queued = snapMode ? snapReady : FlyBegin(w, r, icon, 0, idx);
-    if (snapMode && !queued) { g_minUseSnap = FALSE; queued = FlyBegin(w, r, icon, 0, idx); }   /* no photo of the window: shrink it into the icon, never the system fly to the taskbar */
+    /* Genie is exclusive: always queue. With a photo the ghost pours into the Dock icon; without one
+       the handler commits a transition-free minimise and bounces the Dock icon. Never call FlyBegin
+       (which resizes the real HWND) and never let the system fly to the taskbar. */
+    BOOL queued = snapMode ? TRUE : FlyBegin(w, r, icon, 0, idx);
     if (queued) {
         g_minPend = w; g_minIdx = idx; g_minRect = r; g_minTick = GetTickCount();
         /* Cancel Explorer's competing minimise transition without ever showing the real HWND again.
@@ -12513,7 +12735,7 @@ static void TtExport(void) {
     TtLoad();
     WCHAR path[MAX_PATH] = L"课程表.mdtt";
     OPENFILENAMEW o; ZeroMemory(&o, sizeof o);
-    o.lStructSize = sizeof o; o.hwndOwner = g_hwnd; o.lpstrFilter = L"MiniDock 课程表 (*.mdtt)\0*.mdtt\0所有文件\0*.*\0"; o.lpstrFile = path; o.nMaxFile = MAX_PATH; o.lpstrDefExt = L"mdtt"; o.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+    o.lStructSize = sizeof o; o.hwndOwner = g_hwnd; o.lpstrFilter = L"MiniDock Lite 课程表 (*.mdtt)\0*.mdtt\0所有文件\0*.*\0"; o.lpstrFile = path; o.nMaxFile = MAX_PATH; o.lpstrDefExt = L"mdtt"; o.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
     if (!GetSaveFileNameW(&o)) return;
     int cap = 4096 + g_ntt * 200; WCHAR *b = (WCHAR *)HeapAlloc(GetProcessHeap(), 0, cap * sizeof(WCHAR));
     if (!b) return;
@@ -12526,7 +12748,7 @@ static void TtExport(void) {
 static void TtImport(void) {
     WCHAR path[MAX_PATH] = L"";
     OPENFILENAMEW o; ZeroMemory(&o, sizeof o);
-    o.lStructSize = sizeof o; o.hwndOwner = g_hwnd; o.lpstrFilter = L"MiniDock 课程表 (*.mdtt)\0*.mdtt\0所有文件\0*.*\0"; o.lpstrFile = path; o.nMaxFile = MAX_PATH; o.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
+    o.lStructSize = sizeof o; o.hwndOwner = g_hwnd; o.lpstrFilter = L"MiniDock Lite 课程表 (*.mdtt)\0*.mdtt\0所有文件\0*.*\0"; o.lpstrFile = path; o.nMaxFile = MAX_PATH; o.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
     if (!GetOpenFileNameW(&o)) return;
     HANDLE h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) return;
@@ -12537,8 +12759,8 @@ static void TtImport(void) {
     ReadFile(h, raw, sz, &rd, NULL); CloseHandle(h); raw[rd] = raw[rd + 1] = raw[rd + 2] = raw[rd + 3] = 0;
     WCHAR *txt = (WCHAR *)raw;
     if (rd >= 2 && txt[0] == 0xFEFF) txt++;
-    if (wcsncmp(txt, L"MiniDockTT1", 11) != 0) { HeapFree(GetProcessHeap(), 0, raw); MessageBoxW(g_hwnd, L"这不是 MiniDock 课程表文件。", L"MiniDock", MB_OK | MB_ICONWARNING | MB_TOPMOST); return; }
-    if (MessageBoxW(g_hwnd, L"导入会替换当前全部课程和课表时间设置，继续吗？", L"MiniDock", MB_YESNO | MB_ICONQUESTION | MB_TOPMOST) != IDYES) { HeapFree(GetProcessHeap(), 0, raw); return; }
+    if (wcsncmp(txt, L"MiniDockTT1", 11) != 0) { HeapFree(GetProcessHeap(), 0, raw); MessageBoxW(g_hwnd, L"这不是 MiniDock Lite 课程表文件。", L"MiniDock Lite", MB_OK | MB_ICONWARNING | MB_TOPMOST); return; }
+    if (MessageBoxW(g_hwnd, L"导入会替换当前全部课程和课表时间设置，继续吗？", L"MiniDock Lite", MB_YESNO | MB_ICONQUESTION | MB_TOPMOST) != IDYES) { HeapFree(GetProcessHeap(), 0, raw); return; }
     TtLoad();
     TtCfg cfgNew = g_ttc; int nNew = 0; static TtCourse tmp[120];
     WCHAR *line = txt; int ln = 0;
@@ -12727,8 +12949,8 @@ static void ShowTimetable(void) {
    Four screen corners, each with an action. Only a 60 ms timer while the feature is on; the animation window exists only while the pointer rests in a corner. */
 #define T_HC 39
 enum { HA_NONE, HA_TASKVIEW, HA_DESKTOP, HA_NOTIFY, HA_LAUNCHPAD, HA_NOTE, HA_SAVER, HA_MONOFF, HA_LOCK, HA_SHOT, HA_REC, HA_SEARCH, HA_CC, HA_SETTINGS, HA_RUN, HA_LINK, HA_KEYS };
-static const WCHAR *g_haName = L"无|任务视图（所有窗口）|返回桌面|通知中心|MiniDock 启动台|快速备忘录（速记）|启动屏幕保护程序|关闭显示器|锁定屏幕|截屏（Win+Shift+S）|录屏（Win+Shift+R）|搜索|快速设置 / 控制中心|MiniDock 设置|打开软件 / 文件 / 文件夹 / ms-settings|打开链接（可选浏览器）|发送快捷键";
-static const WCHAR *g_haShort[17] = { L"无", L"任务视图", L"返回桌面", L"通知中心", L"启动台", L"速记", L"屏幕保护", L"关闭显示器", L"锁定屏幕", L"截屏", L"录屏", L"搜索", L"控制中心", L"MiniDock 设置", L"打开…", L"打开链接", L"快捷键" };
+static const WCHAR *g_haName = L"无|任务视图（所有窗口）|返回桌面|通知中心|MiniDock Lite 启动台|快速备忘录（速记）|启动屏幕保护程序|关闭显示器|锁定屏幕|截屏（Win+Shift+S）|录屏（Win+Shift+R）|搜索|快速设置 / 控制中心|MiniDock Lite 设置|打开软件 / 文件 / 文件夹 / ms-settings|打开链接（可选浏览器）|发送快捷键";
+static const WCHAR *g_haShort[17] = { L"无", L"任务视图", L"返回桌面", L"通知中心", L"启动台", L"速记", L"屏幕保护", L"关闭显示器", L"锁定屏幕", L"截屏", L"录屏", L"搜索", L"控制中心", L"MiniDock Lite 设置", L"打开…", L"打开链接", L"快捷键" };
 static const WCHAR *g_hcPos[4] = { L"左上角", L"右上角", L"左下角", L"右下角" };
 static int g_hcAct[4], g_hcBr[4]; static WCHAR g_hcArg[4][260]; static BOOL g_hcLoaded;
 static void HcLoad(void) {
@@ -14969,7 +15191,7 @@ static LRESULT CALLBACK CcCdProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             CcCust t = c->v;
             GetDlgItemTextW(h, CD_TARGET, t.target, 520);
             StrTrimW(t.target, L" \t\"");
-            if (!t.target[0]) { MessageBoxW(h, L"请先填写链接、快捷键或自动化步骤。", L"MiniDock", MB_OK | MB_ICONINFORMATION); return 0; }
+            if (!t.target[0]) { MessageBoxW(h, L"请先填写链接、快捷键或自动化步骤。", L"MiniDock Lite", MB_OK | MB_ICONINFORMATION); return 0; }
             if (t.act == 2) AutoRunAsync(t.target);
             else if (t.act == 1) {
                 CcCombo cb;
@@ -15024,14 +15246,14 @@ static LRESULT CALLBACK CcCdProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             StrTrimW(c->v.icon, L" \t");
             GetDlgItemTextW(h, CD_TARGET, c->v.target, 520);
             StrTrimW(c->v.target, L" \t\"");
-            if (!c->v.name[0]) { MessageBoxW(h, L"请填写名称。", L"MiniDock", MB_OK | MB_ICONINFORMATION); return 0; }
-            if (!c->v.target[0]) { MessageBoxW(h, c->v.act == 2 ? L"请用“插入动作”添加至少一个步骤。" : c->v.act ? L"请填写快捷键。" : L"请填写链接、快捷方式路径或 ms-settings: 地址。", L"MiniDock", MB_OK | MB_ICONINFORMATION); return 0; }
-            if (c->v.act == 1) { CcCombo cb; if (!CcParseCombo(c->v.target, &cb)) { MessageBoxW(h, L"无法识别这个快捷键。请用“+”连接，例如 Ctrl+Alt+T、Win+Shift+S、F5。", L"MiniDock", MB_OK | MB_ICONWARNING); return 0; } }
-            if (c->v.iconKind == 1 && !c->v.icon[0]) { MessageBoxW(h, L"请输入一个表情或符号，或改用“仅显示文字”。", L"MiniDock", MB_OK | MB_ICONINFORMATION); return 0; }
+            if (!c->v.name[0]) { MessageBoxW(h, L"请填写名称。", L"MiniDock Lite", MB_OK | MB_ICONINFORMATION); return 0; }
+            if (!c->v.target[0]) { MessageBoxW(h, c->v.act == 2 ? L"请用“插入动作”添加至少一个步骤。" : c->v.act ? L"请填写快捷键。" : L"请填写链接、快捷方式路径或 ms-settings: 地址。", L"MiniDock Lite", MB_OK | MB_ICONINFORMATION); return 0; }
+            if (c->v.act == 1) { CcCombo cb; if (!CcParseCombo(c->v.target, &cb)) { MessageBoxW(h, L"无法识别这个快捷键。请用“+”连接，例如 Ctrl+Alt+T、Win+Shift+S、F5。", L"MiniDock Lite", MB_OK | MB_ICONWARNING); return 0; } }
+            if (c->v.iconKind == 1 && !c->v.icon[0]) { MessageBoxW(h, L"请输入一个表情或符号，或改用“仅显示文字”。", L"MiniDock Lite", MB_OK | MB_ICONINFORMATION); return 0; }
             if (c->v.iconKind == 3) {
                 WCHAR *ext = PathFindExtensionW(c->v.icon);
-                if (!c->v.icon[0]) { MessageBoxW(h, L"请选择图片文件，或粘贴图片链接。", L"MiniDock", MB_OK | MB_ICONINFORMATION); return 0; }
-                if (!StrCmpIW(ext, L".svg")) { MessageBoxW(h, L"暂不支持 SVG，请改用 png / jpg / ico 图片。", L"MiniDock", MB_OK | MB_ICONINFORMATION); return 0; }
+                if (!c->v.icon[0]) { MessageBoxW(h, L"请选择图片文件，或粘贴图片链接。", L"MiniDock Lite", MB_OK | MB_ICONINFORMATION); return 0; }
+                if (!StrCmpIW(ext, L".svg")) { MessageBoxW(h, L"暂不支持 SVG，请改用 png / jpg / ico 图片。", L"MiniDock Lite", MB_OK | MB_ICONINFORMATION); return 0; }
                 if (IsUrlStr(c->v.icon)) {   /* picture link: fetched once into the icon folder, the card keeps the local copy */
                     WCHAR dst[MAX_PATH], nm[64], e2[16];
                     lstrcpynW(e2, ext && ext[0] ? ext : L".png", 16);
@@ -15040,7 +15262,7 @@ static LRESULT CALLBACK CcCdProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                     PathCombineW(dst, g_iconDir, nm);
                     StartDownload(1, c->v.icon, dst);
                     lstrcpynW(c->v.icon, dst, 260);
-                } else if (GetFileAttributesW(c->v.icon) == INVALID_FILE_ATTRIBUTES) { MessageBoxW(h, L"找不到这个图片文件。", L"MiniDock", MB_OK | MB_ICONINFORMATION); return 0; }
+                } else if (GetFileAttributesW(c->v.icon) == INVALID_FILE_ATTRIBUTES) { MessageBoxW(h, L"找不到这个图片文件。", L"MiniDock Lite", MB_OK | MB_ICONINFORMATION); return 0; }
             }
             c->ok = 1; c->done = 1; DestroyWindow(h);
         } else if (id == IDCANCEL) { c->done = 1; DestroyWindow(h); }
@@ -15324,7 +15546,7 @@ static DWORD WINAPI CcLidThread(LPVOID pv) {
     wsprintfW(a, L"/setdcvalueindex SCHEME_CURRENT SUB_BUTTONS %s %d", alias, v); ok = CcRunPowerCfg(a) && ok;
     ok = CcRunPowerCfg(L"/setactive SCHEME_CURRENT") && ok;
     if (ok) { if (j->what == 0) g_lidWake = j->on != 0; else g_lidKeep = j->on != 0; }
-    else TrayBalloon(j->what == 0 ? L"开盖开机" : L"合盖不息屏", L"没能修改电源方案，请右键 MiniDock 以管理员身份运行后再试一次");
+    else TrayBalloon(j->what == 0 ? L"开盖开机" : L"合盖不息屏", L"没能修改电源方案，请右键 MiniDock Lite 以管理员身份运行后再试一次");
     HeapFree(GetProcessHeap(), 0, j);
     return 0;
 }
@@ -15380,7 +15602,7 @@ static DWORD WINAPI CcCamThread(LPVOID pv) {
     BOOL ok = CC_RegSetStr(HKEY_CURRENT_USER, CCL_CAM, L"Value", val);
     CC_RegSetStr(HKEY_LOCAL_MACHINE, CCL_CAM, L"Value", val);   /* 全局开关，没有管理员权限会失败，用户这一层已经生效 */
     CcCamState();
-    if (!ok || g_camOn != on) TrayBalloon(L"摄像头", L"没能改系统隐私设置，请右键 MiniDock 以管理员身份运行后再试一次");
+    if (!ok || g_camOn != on) TrayBalloon(L"摄像头", L"没能改系统隐私设置，请右键 MiniDock Lite 以管理员身份运行后再试一次");
     else if (!on) TrayBalloon(L"摄像头", L"已关闭摄像头，正在使用摄像头的应用会立刻断开");
     return 0;
 }
@@ -17982,7 +18204,7 @@ static void TrayOpen(void) {
 
 
 static void DrawTray(GpGraphics *g, float x, float y, float w, float h) {
-    MIcoChev(g, x + w / 2, y + h / 2, (w < h ? w : h) * 0.50f, WFg(g_dark ? ARGBC(235, 240, 240, 246) : ARGBC(232, 30, 32, 40)));
+    MIcoChev(g, x + w / 2, y + h / 2, (w < h ? w : h) * 0.50f, WFg(SlimInkDark() ? ARGBC(232, 30, 32, 40) : ARGBC(235, 240, 240, 246)));
 }
 
 /* ---- macOS-style top status bar: time / CPU / control centre / tray, replaces the dock widgets ---- */
@@ -18113,7 +18335,7 @@ static void BattDraw(PopCtx *c, GpGraphics *g) {
     c->live = FALSE;
     if (!u->ok) {
         y += Sc(30);
-        DrawTextBox(g, L"Windows 未能从电池固件读取到健康数据。设备可能没有电池，或固件没有提供容量 / 循环次数；MiniDock 不会用估算值冒充真实数据。", g_font, x0, y, cw, (float)Sc(86), sub, TRUE);
+        DrawTextBox(g, L"Windows 未能从电池固件读取到健康数据。设备可能没有电池，或固件没有提供容量 / 循环次数；MiniDock Lite 不会用估算值冒充真实数据。", g_font, x0, y, cw, (float)Sc(86), sub, TRUE);
         return;
     }
     const MiniDockBatteryHealth *b = &u->b;
@@ -18889,7 +19111,7 @@ static int CwAdd(void) {   /* the first free slot, -1 when all are taken or the 
     CwLoad();
     int slot = -1;
     for (int i = 0; i < CW_N; i++) if (!g_cw[i].c.name[0]) { slot = i; break; }
-    if (slot < 0) { MessageBoxW(NULL, L"自定义小组件最多 8 个，请先删除不用的。", L"MiniDock", MB_OK | MB_ICONINFORMATION); return -1; }
+    if (slot < 0) { MessageBoxW(NULL, L"自定义小组件最多 8 个，请先删除不用的。", L"MiniDock Lite", MB_OK | MB_ICONINFORMATION); return -1; }
     CcCust t;
     ZeroMemory(&t, sizeof t);
     t.iconKind = 0; t.id = slot;
@@ -19429,8 +19651,8 @@ static void SbDraw(HWND h) {
         StrokeRR(g, tc, 1.7f * g_dpi / 96.f, cx - d / 2, cy2 - d / 2, d, d, d / 2);
         FillRR(g, tc, cx - dd / 2, cy2 - dd / 2, dd, dd, dd / 2);
     } else {
-        g_sbR[0].left = 0; g_sbR[0].top = 0; g_sbR[0].right = Sc(16) + (int)ceilf(TextWidth(g, L"MiniDock", g_fontBold)) + Sc(7); g_sbR[0].bottom = H;
-        DrawTextBox(g, L"MiniDock", g_fontBold, Sc(16), 0, g_sbR[0].right-Sc(16), (float)H, tc, TRUE);
+        g_sbR[0].left = 0; g_sbR[0].top = 0; g_sbR[0].right = Sc(16) + (int)ceilf(TextWidth(g, L"MiniDock Lite", g_fontBold)) + Sc(7); g_sbR[0].bottom = H;
+        DrawTextBox(g, L"MiniDock Lite", g_fontBold, Sc(16), 0, g_sbR[0].right-Sc(16), (float)H, tc, TRUE);
     }
 
     /* RIGHT (right to left): notification app icons, bell, date + time, battery, volume, wifi, bluetooth,
@@ -20917,13 +21139,13 @@ static int LpStripShow(LpCtx *c) { return c->sn < c->cols ? c->sn : c->cols; }  
 
 static void LpLayoutBase(LpCtx *c) {
     if (c->small) {
-        /* compact window: search + sort/add buttons on one line, tabs, the pinned / recent row, then the grid.
+        /* compact window: search + add button on one line, tabs, the pinned / recent row, then the grid.
            Columns and rows follow the window size, so resizing really changes how many apps fit. */
         int pad = Sc(18), bs = Sc(36), gap = Sc(8), side = Sc(24);
-        SetRect(&c->rcSort, pad, pad, pad + bs, pad + bs);
-        SetRect(&c->rcBatch, pad + bs + gap, pad, pad + bs + gap + Sc(76), pad + bs);
+        ZeroMemory(&c->rcSort, sizeof c->rcSort);
+        ZeroMemory(&c->rcBatch, sizeof c->rcBatch);
         SetRect(&c->rcPlus, c->W - pad - bs, pad, c->W - pad, pad + bs);
-        SetRect(&c->rcSearch, pad + bs + gap + Sc(76) + gap * 2, pad, c->W - pad - bs * 2 - gap * 2, pad + bs);
+        SetRect(&c->rcSearch, pad, pad, c->W - pad - bs - gap, pad + bs);
         int y = pad + bs + Sc(8);
         c->tabY = (float)y; c->tabH = (float)Sc(26);
         {   int en0 = 0; for (int e = 0; e < g_neng; e++) if (g_eng[e].on) en0++;
@@ -20961,8 +21183,8 @@ static void LpLayoutBase(LpCtx *c) {
     c->is = fminf((float)Sc(88), fminf(c->cw * 0.56f, c->ch * 0.5f));
     c->gx = side; c->gy = topH;
     SetRect(&c->rcSearch, (c->W - Sc(380)) / 2, Sc(40), (c->W - Sc(380)) / 2 + Sc(380), Sc(40) + Sc(44));
-    SetRect(&c->rcSort, Sc(40), Sc(40), Sc(40) + Sc(44), Sc(40) + Sc(44));
-    SetRect(&c->rcBatch, Sc(94), Sc(40), Sc(94) + Sc(76), Sc(40) + Sc(44));
+    ZeroMemory(&c->rcSort, sizeof c->rcSort);
+    ZeroMemory(&c->rcBatch, sizeof c->rcBatch);
     SetRect(&c->rcPlus, c->W - Sc(84), Sc(40), c->W - Sc(84) + Sc(44), Sc(40) + Sc(44));
     c->tabY = (float)(Sc(40) + Sc(44) + Sc(10)); c->tabH = (float)Sc(30);
     {   /* 引擎条：标签行上方留出一行 */
@@ -21266,7 +21488,8 @@ static void LpDrawStrip(LpCtx *c, GpGraphics *g, ARGB tc, ARGB sub) {
     int show = LpStripShow(c);
     float y0 = c->stripY, cy = y0 + Sc(18), chh = c->stripH - Sc(18) - Sc(2);
     float is = c->pinIs > 0 ? c->pinIs : fminf(c->is, (float)Sc(52));
-    DrawTextBox(g, L"固定与最近使用", g_fS, c->gx + 4, y0, (float)Sc(220), (float)Sc(16), sub, TRUE);
+    ARGB lsub = AppearanceDark(cfg.lpAppearance) ? ARGBC(190, 212, 214, 224) : ARGBC(210, 52, 60, 76);
+    DrawTextBox(g, L"固定与最近使用", g_fS, c->gx + 4, y0, (float)Sc(220), (float)Sc(18), lsub, TRUE);
     for (int k = 0; k < show; k++) {
         LpApp *a = &c->sa[k];
         float x = c->gx + k * c->cw;
@@ -21444,12 +21667,12 @@ static void LpDraw(LpCtx *c, HWND h) {
     ARGB sub = AppearanceDark(cfg.lpAppearance) ? ARGBC(150, 210, 212, 222) : ARGBC(160, 70, 74, 88);
     float sx = (float)c->rcSearch.left, sy = (float)c->rcSearch.top, sw = (float)(c->rcSearch.right - c->rcSearch.left), sh = (float)(c->rcSearch.bottom - c->rcSearch.top);
     BOOL lpDark = AppearanceDark(cfg.lpAppearance);
-    {   /* One calm toolbar: airy glass search field, quiet outlined icon buttons,
-           and a single accent-coloured + as the only primary action. */
-        ARGB sf = lpDark ? ARGBC(78, 18, 28, 36) : ARGBC(215, 255, 255, 255);
-        ARGB sb = lpDark ? ARGBC(82, 255, 255, 255) : ARGBC(190, 255, 255, 255);
-        ARGB ic = lpDark ? ARGBC(205, 225, 236, 242) : ARGBC(205, 47, 71, 86);
-        FillRR(g, lpDark ? ARGBC(22, 0, 0, 0) : ARGBC(18, 26, 55, 68), sx, sy + Sc(2), sw, sh, sh / 2);
+    {   /* One quiet toolbar: a soft translucent search field (not a harsh white slab),
+           and matching hairline rims on every control. */
+        ARGB sf = lpDark ? ARGBC(54, 255, 255, 255) : ARGBC(150, 255, 255, 255);
+        ARGB sb = lpDark ? ARGBC(78, 255, 255, 255) : ARGBC(205, 255, 255, 255);
+        ARGB ic = lpDark ? ARGBC(212, 225, 236, 242) : ARGBC(220, 45, 71, 86);
+        FillRR(g, lpDark ? ARGBC(20, 0, 0, 0) : ARGBC(14, 26, 55, 68), sx, sy + Sc(2), sw, sh, sh / 2);
         FillRR(g, sf, sx, sy, sw, sh, sh / 2);
         StrokeRR(g, sb, 1.f, sx + .5f, sy + .5f, sw - 1.f, sh - 1.f, sh / 2);
         float cy = sy + sh / 2.f;
@@ -21459,7 +21682,7 @@ static void LpDraw(LpCtx *c, HWND h) {
             GdipDrawLine(g, sp, sx + Sc(28.5f), cy + Sc(3.5f), sx + Sc(33), cy + Sc(8));
             GdipDeletePen(sp);
         }
-        ARGB ph = lpDark ? ARGBC(160, 190, 204, 216) : ARGBC(185, 72, 92, 105);
+        ARGB ph = lpDark ? ARGBC(170, 194, 208, 220) : ARGBC(200, 62, 86, 100);
         DrawTextBox(g, c->q[0] ? c->q : L"搜索应用…", g_font, sx + Sc(42), sy, sw - Sc(64), sh, c->q[0] ? tc : ph, TRUE);
     }
     if (cfg.lpTabs) {   /* category tabs: 全部 + custom tags, plus a "+" to add more */
@@ -21537,31 +21760,20 @@ static void LpDraw(LpCtx *c, HWND h) {
         ZeroMemory(&c->addR, sizeof(RECT));
         if (c->cat) LpSwitchTab(c, 0);
     }
-    /* "+" button: add apps / files / links, new folder */
-    float ax = (float)c->rcSort.left, ay = (float)c->rcSort.top;
-    /* Tool buttons are translucent glass chips with a hairline rim, not heavy grey circles. */
-    BOOL hovSort = c->hover == -3;
-    FillRR(g, lpDark ? ARGBC(hovSort ? 68 : 32, 255, 255, 255) : ARGBC(hovSort ? 160 : 102, 255, 255, 255), ax, ay, sh, sh, Sc(12));
-    StrokeRR(g, lpDark ? ARGBC(86, 255, 255, 255) : ARGBC(175, 255, 255, 255), 1.f, ax + .5f, ay + .5f, sh - 1.f, sh - 1.f, Sc(12));
-    DrawCentered(g, L"A–Z", g_fontBold, ax, ay, sh, sh, tc);
-    { float mx = (float)c->rcBatch.left, my = (float)c->rcBatch.top;
-      float mw = (float)(c->rcBatch.right - c->rcBatch.left), mh = (float)(c->rcBatch.bottom - c->rcBatch.top);
-      if (!c->batchEdit) {
-          FillRR(g, lpDark ? ARGBC(32, 255, 255, 255) : ARGBC(86, 255, 255, 255), mx, my, mw, mh, Sc(12));
-          StrokeRR(g, lpDark ? ARGBC(86, 255, 255, 255) : ARGBC(155, 255, 255, 255), 1.f, mx + .5f, my + .5f, mw - 1.f, mh - 1.f, Sc(12));
-      } else FillRR(g, CcAccent(), mx, my, mw, mh, Sc(12));
-      DrawCentered(g, c->batchEdit ? L"完成" : L"批量编辑", g_fontBold, mx, my, mw, mh,
-                   c->batchEdit ? ARGBC(255,255,255,255) : tc);
-    }
-
+    /* "+" button: add apps / files / links, plus sorting and batch editing in the same menu */
     float bx = (float)c->rcPlus.left, by = (float)c->rcPlus.top;
-    {   /* A single warm accent is enough to make "add" obvious without competing with the grid. */
+    {   /* Add: quiet glass at rest with an accent glyph; it only fills with accent while hovered. */
         BOOL hovPlus = c->hover == -2;
         ARGB ac = CcAccent();
-        ARGB halo = hovPlus ? ARGBC(54, 16, 134, 124) : ARGBC(30, 16, 134, 124);
-        FillRR(g, halo, bx - Sc(4), by - Sc(3), sh + Sc(8), sh + Sc(8), sh / 2 + Sc(4));
-        FillRR(g, hovPlus ? ARGBC(255, 24, 150, 137) : ac, bx, by, sh, sh, sh / 2);
-        DrawCentered(g, L"＋", g_fontBold, bx, by, sh, sh, ARGBC(255, 255, 255, 255));
+        if (hovPlus) {
+            FillRR(g, ARGBC(38, (ac >> 16) & 255, (ac >> 8) & 255, ac & 255), bx - Sc(4), by - Sc(4), sh + Sc(8), sh + Sc(8), sh / 2 + Sc(4));
+            FillRR(g, ac, bx, by, sh, sh, sh / 2);
+            DrawCentered(g, L"＋", g_fontBold, bx, by, sh, sh, ARGBC(255, 255, 255, 255));
+        } else {
+            FillRR(g, lpDark ? ARGBC(34, 255, 255, 255) : ARGBC(108, 255, 255, 255), bx, by, sh, sh, sh / 2);
+            StrokeRR(g, lpDark ? ARGBC(78, 255, 255, 255) : ARGBC(190, 255, 255, 255), 1.f, bx + .5f, by + .5f, sh - 1.f, sh - 1.f, sh / 2);
+            DrawCentered(g, L"＋", g_fontBold, bx, by, sh, sh, ac);
+        }
     }
     if (LpStripOn(c)) LpDrawStrip(c, g, tc, sub);
     int pages = LpPages(c), cnt = LpCount(c);
@@ -22105,7 +22317,6 @@ static LRESULT CALLBACK LpProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             int cell; BOOL ctr;
             if (LpCellAt(c, x, y, &cell, &ctr) && c->page * c->per + cell < LpCount(c)) hv = c->page * c->per + cell;
             if (PtInRect(&c->rcPlus, pp)) hv = -2;
-            else if (PtInRect(&c->rcSort, pp)) hv = -3;
         }
         if (hv != c->hover || fh != c->fhover || sh2 != c->shover) {
             int oh = c->hover; BOOL onlyCell = (fh == c->fhover && sh2 == c->shover && hv >= -1 && oh >= -1);
@@ -22155,18 +22366,6 @@ static LRESULT CALLBACK LpProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             }
             return 0;
         }
-        if (PtInRect(&c->rcBatch, pp)) {
-            c->batchEdit = !c->batchEdit;
-            if (!c->batchEdit) ZeroMemory(c->batchSel, sizeof c->batchSel);
-            LpDraw(c, h); return 0;
-        }
-        if (PtInRect(&c->rcSort, pp)) {   /* A–Z */
-            LpSortAZ(c);
-            LpSave(c);
-            c->page = 0;
-            LpDraw(c, h);
-            return 0;
-        }
         if (cfg.lpTabs) for (int t = 0; t < 1 + c->ntag; t++) if (x >= c->catR[t].left && x <= c->catR[t].right && y >= c->catR[t].top && y <= c->catR[t].bottom) {   /* category tab */
             LpSwitchTab(c, t);
             LpDraw(c, h);
@@ -22183,16 +22382,27 @@ static LRESULT CALLBACK LpProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             return 0;
         }
         if (PtInRect(&c->rcPlus, pp)) {   /* + */
-            CmItem it[5];
+            CmItem it[8];
             int n = 0;
             n = CmAdd(it, n, 1, L"添加应用 / 文件…", 0);
             n = CmAdd(it, n, 2, L"添加文件夹…", 0);
             n = CmAdd(it, n, 3, L"添加网址…", 0);
+            n = CmAdd(it, n, 0, L"", CM_SEP);
+            n = CmAdd(it, n, 4, L"按名称排序 A–Z", 0);
+            n = CmAdd(it, n, 5, c->batchEdit ? L"完成批量编辑" : L"批量编辑", 0);
             POINT p = { x, y };
             ClientToScreen(h, &p);
             c->inMenu = 1;
             int r = ShowMenu(it, n, p.x, p.y);
             if (r >= 1 && r <= 3) LpAddCustom(c, r);
+            else if (r == 4) {
+                LpSortAZ(c);
+                LpSave(c);
+                c->page = 0;
+            } else if (r == 5) {
+                c->batchEdit = !c->batchEdit;
+                if (!c->batchEdit) ZeroMemory(c->batchSel, sizeof c->batchSel);
+            }
             c->inMenu = 0;
             SetForegroundWindow(h);
             LpDraw(c, h);
@@ -22803,7 +23013,7 @@ static void BarOp(int op, int i) {
     } else if (op == 1) { if (s0 >= 0) RemoveItem(s0); }
     else if (op == 2) { if (e0 < nItems) RemoveItem(e0); }
     else if (op == 3) {
-        int r = MessageBoxW(g_hwnd, L"删除这条 Dock 栏。\n\n是否保留栏内的图标？\n是：保留，并合并到左侧栏（左侧没有就并入右侧栏）\n否：不保留，同时删除这些图标的固定", L"MiniDock", MB_YESNOCANCEL | MB_ICONQUESTION | MB_TOPMOST);
+        int r = MessageBoxW(g_hwnd, L"删除这条 Dock 栏。\n\n是否保留栏内的图标？\n是：保留，并合并到左侧栏（左侧没有就并入右侧栏）\n否：不保留，同时删除这些图标的固定", L"MiniDock Lite", MB_YESNOCANCEL | MB_ICONQUESTION | MB_TOPMOST);
         if (r == IDCANCEL) return;
         if (r == IDYES) { if (s0 >= 0) RemoveItem(s0); else if (e0 < nItems) RemoveItem(e0); }
         else {
@@ -22843,7 +23053,7 @@ static void ToggleHide(void) {
         if (gFsHidden) { gFsHidden = FALSE; if (!cfg.sbOnly || !cfg.statusBar) DockShow(); }
         gSummonTick = GetTickCount();
         gLastNear = gSummonTick;
-        if (cfg.mode != 0) SetTimer(g_hwnd, T_HIDE, 120, NULL);
+        if (cfg.mode != 0 || cfg.maxNoDock) SetTimer(g_hwnd, T_HIDE, 120, NULL);
         UpdateGeometry();
         if (!cfg.sbOnly || !cfg.statusBar) DockShow();
         SetWindowPos(g_hwnd, DockZ(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -22858,7 +23068,7 @@ static void ToggleHide(void) {
 /* The six "global" entries at the bottom of the Dock right-click menu: each has its own switch and the user can reorder
    them in Settings (page "right-click menu"). cfg.mnOrd stores the order as a nibble-packed permutation of 1..6. */
 #define MN_N 6
-static const WCHAR *const g_mnName[MN_N] = { L"打开速记工具", L"开机自动启动", L"窗口合并显示", L"打开任务管理器", L"Dock 设置…", L"退出 MiniDock" };
+static const WCHAR *const g_mnName[MN_N] = { L"打开速记工具", L"开机自动启动", L"窗口合并显示", L"打开任务管理器", L"Dock 设置…", L"退出 MiniDock Lite" };
 static int *const g_mnVar[MN_N] = { &cfg.mnNotes, &cfg.mnAuto, &cfg.cmMerge, &cfg.mnTaskMgr, &cfg.cmDock, &cfg.mnExit };
 static void MnOrderGet(int o[MN_N]) {
     int seen = 0, v = cfg.mnOrd, ok = (v != 0);
@@ -23230,11 +23440,11 @@ static float g_sidebarAnimW = -1.f;
 static int SidebarWidth(void) { return (int)(g_sidebarAnimW >= 0.f ? g_sidebarAnimW + 0.5f : Sc(g_sidebarCollapsed ? SBW_COMPACT : SBW)); }
 #define UI_PAD 36         /* content margin left / right of the cards */
 #define NPAGE 12
-#define NENT 6
+#define NENT 7
 #define P_ABOUT 8
-static const WCHAR *g_pageName[NPAGE] = { L"通用", L"个性化", L"位置与显示", L"交互动效", L"小组件与桌面卡片", L"图标与快捷键", L"性能", L"配置与备份", L"关于", L"右键菜单配置", L"启动台", L"状态栏" };
-/* MiniDock Slim: only the six retained settings entries are visible. */
-static const int g_ent[NENT] = { 0, 1, 3, 5, 6, 8 };
+static const WCHAR *g_pageName[NPAGE] = { L"通用", L"个性化", L"位置与显示", L"交互动效", L"小组件", L"图标与快捷键", L"性能", L"配置与备份", L"关于", L"右键菜单配置", L"启动台", L"状态栏" };
+/* MiniDock Slim: seven retained settings entries, including the Dock widgets page. */
+static const int g_ent[NENT] = { 0, 1, 4, 3, 5, 6, 8 };
 static int TabIconOf(int page) { static const int ic[NPAGE] = { 0, 1, 99, 2, 4, 3, 6, 99, 7, 5, 8, 9 }; return page >= 0 && page < NPAGE ? ic[page] : 0; }
 #define SUBBASE 20
 #define NSUB 31   /* entries of g_sub below (an initializer longer than this was silently cut, which left the last page without a parent) */
@@ -23250,8 +23460,8 @@ static const WCHAR *SubName(int p) { for (int i = 0; i < NSUB; i++) if (g_sub[i]
 /* MiniDock Slim: kept features only. Removed pages and rows stay in upstream source for easy rebasing,
    but are never exposed by the slim settings UI. */
 static BOOL SlimPageAllowed(int p) {
-    return p == 0 || p == 1 || p == 3 || p == 5 || p == 6 || p == P_ABOUT ||
-           p == 20 || p == 21 || p == 27 || p == 28 || p == 32 || p == 52;
+    return p == 0 || p == 1 || p == 3 || p == 4 || p == 5 || p == 6 || p == P_ABOUT ||
+           p == 20 || p == 21 || p == 27 || p == 28 || p == 32 || p == 37 || p == 48 || p == 52;
 }
 static BOOL SlimStarts(const WCHAR *t, const WCHAR *prefix) {
     return wcsncmp(t, prefix, wcslen(prefix)) == 0;
@@ -23271,6 +23481,16 @@ static BOOL SlimRowAllowed(const Row *r) {
                  !wcscmp(t, L"显示图标倒影") || !wcscmp(t, L"倒影设置"));
     }
     if (p == 5) return !(!wcscmp(t, L"新建应用组") || wcsstr(t, L"新建临时周转组"));
+    if (p == 4) {
+        /* Slim's two-tier strip is fixed to HH:MM + SMTC + tray chevron. The full-version widget
+           personalisation / layout / clock-style pages do not apply to it; keep only the two
+           on/off switches and the media panel settings. */
+        return !wcscmp(t, L"时间与日期") || !wcscmp(t, L"媒体控制（SMTC）") || !wcscmp(t, L"媒体控制设置…");
+    }
+    if (p == 48) {
+        return !wcscmp(t, L"启用媒体控制小组件") || !wcscmp(t, L"材质") || !wcscmp(t, L"模糊程度") ||
+               !wcscmp(t, L"不透明度") || SlimStarts(t, L"面板里可以");
+    }
     if (p == 28) return !(wcsstr(t, L"启动台") || wcsstr(t, L"勾选后会添加到 Dock：开始"));
     if (p == 32) {
         return !wcscmp(t, L"多窗口应用交互") || !wcscmp(t, L"同一应用打开多个文档 / 窗口时") ||
@@ -23287,6 +23507,13 @@ static BOOL SlimRowAllowed(const Row *r) {
     if (p == 52) {
         return !wcscmp(t, L"全局快捷键") || !wcscmp(t, L"启用显示 / 隐藏 Dock 的全局快捷键") ||
                !wcscmp(t, L"显示 / 隐藏 Dock") || SlimStarts(t, L"点击某一项后按下新的组合键即可设置");
+    }
+    if (p == P_ABOUT) {
+        /* Lite is an independent fork: hide upstream update/other-app promotion rows so
+           the update buttons can never pull an upstream MiniDock build over Lite. */
+        return !(!wcscmp(t, L"作者的其他软件") || SlimStarts(t, L"MiniLively") ||
+                 !wcscmp(t, L"检查更新") || !wcscmp(t, L"UPDATE") ||
+                 SlimStarts(t, L"每次启动时检查新版本") || SlimStarts(t, L"检查预发布版本"));
     }
     return TRUE;
 }
@@ -23566,7 +23793,7 @@ static void BuildRows(void) {
     RHdr(P, L"软件行为");
     RTogA(P, L"开机自启动", A_AUTOSTART, NULL);
     RTog(P, L"防止被清理工具关闭", &cfg.guardian, L"启动一个极小的守护进程（约 1 MB），被结束后自动重新打开"); Perf(1);
-    RTog(P, L"隐藏系统托盘图标", &cfg.trayHide, L"打开后右下角通知区域也不再显示 MiniDock 图标（仍可用快捷键或右键 Dock 打开设置）");
+    RTog(P, L"隐藏系统托盘图标", &cfg.trayHide, L"打开后右下角通知区域也不再显示 MiniDock Lite 图标（仍可用快捷键或右键 Dock 打开设置）");
     RHdr(P, L"系统任务栏行为");
     RCmb(P, L"隐藏系统任务栏", &cfg.taskHide, o_taskhide, 3);
     RTog(P, L"任务栏显示在屏幕顶部", &cfg.taskTop, L"把系统任务栏移到屏幕顶部；需要重启资源管理器生效，且不能与顶部状态栏同时使用"); Dep(&cfg.statusBar, 1, 1);
@@ -23793,17 +24020,17 @@ static void BuildRows(void) {
     RLink(P, L"打开 小组件与桌面卡片库", 30, L"选择要在状态栏显示的小组件（含电池小组件）");
     RHdr(P, L"样式");
     RSl(P, L"标签间距", &cfg.tbGap, 4, 40, L" px"); Dep(&cfg.statusBar, 1, 0);
-    RTog(P, L"标签文字加粗", &cfg.tbBold, L"开启后左侧所有标签（应用菜单与自定义标签）的字重与左上角“MiniDock”一致"); Dep(&cfg.statusBar, 1, 0);
+    RTog(P, L"标签文字加粗", &cfg.tbBold, L"开启后左侧所有标签（应用菜单与自定义标签）的字重与左上角“MiniDock Lite”一致"); Dep(&cfg.statusBar, 1, 0);
     RTog(P, L"标签字体颜色深色模式不同", &cfg.tbFgSplit, L"开启后可分别设置浅色与深色模式下的标签文字颜色；关闭时标签跟随状态栏文字颜色。只影响左上角的标签，不影响时间、日期与右侧图标");
     RCol(P, L"标签字体颜色（浅色模式）", &cfg.tbFgL); Dep(&cfg.tbFgSplit, 1, 0);
     RCol(P, L"标签字体颜色（深色模式）", &cfg.tbFgD); Dep(&cfg.tbFgSplit, 1, 0);
     RSl(P, L"菜单不透明度", &cfg.tbOp, 30, 100, L" %");
 
     RHdr(P, L"仿 MacOS 标签");
-    RTog(P, L"应用菜单标签", &cfg.tbApp, L"在 MiniDock 右侧显示当前软件的名称和菜单（按快捷键执行），可与自定义标签混用；需要先开启顶部状态栏");
+    RTog(P, L"应用菜单标签", &cfg.tbApp, L"在 MiniDock Lite 右侧显示当前软件的名称和菜单（按快捷键执行），可与自定义标签混用；需要先开启顶部状态栏");
     RTog(P, L"应用菜单增强", &cfg.tbAppPlus, L"为 Word、Excel、PowerPoint、Photoshop、Lightroom、WPS、Notion 等常用软件显示它自己的选项卡（如“文件 / 开始 / 插入 / 引用”），点击后在弹出菜单里列出该选项卡下的常用命令；关闭则只显示通用菜单。命令均以快捷键方式发送，不常驻后台"); Dep(&cfg.tbApp, 1, 0);
     RHdr(P, L"自定义标签");
-    RTog(P, L"自定义标签", &cfg.tbOn, L"像 macOS 菜单栏那样，在 MiniDock 右侧放自己的文字或图标标签，点击后打开网址 / 文件 / 系统设置页，或发送快捷键、运行命令行；需要先开启顶部状态栏");
+    RTog(P, L"自定义标签", &cfg.tbOn, L"像 macOS 菜单栏那样，在 MiniDock Lite 右侧放自己的文字或图标标签，点击后打开网址 / 文件 / 系统设置页，或发送快捷键、运行命令行；需要先开启顶部状态栏");
     RLink(P, L"管理标签与标签组", 43, L"添加、排序、重命名、删除，导入 / 导出标签配置");
     RTxt(P, L"文字标签显示名称，图标标签（功能图标 / 文字符号 / 图片）只显示图标。点击标签组展开菜单：在菜单里长按一行再上下拖动可调整顺序，右键一行可修改、移除或在下方添加分割线。在状态栏上长按标签左右拖动可调整顺序，右键标签可修改、移除或单独设置字体颜色。圆点是深色模式字体颜色。", 96);
 
@@ -23836,7 +24063,7 @@ static void BuildRows(void) {
     RCmb(P, L"材质", &cfg.mdMat, o_mdmat, 2);
     RSl(P, L"模糊程度", &cfg.mdBlur, 0, 100, L" %"); Dep(&cfg.mdMat, 0, 0);
     RSl(P, L"不透明度", &cfg.mdOp, 20, 100, L" %");
-    RTxt(P, L"面板里可以拖动进度条和音量、一键静音、切换输出设备，点击正在播放的应用名可以打开它。支持系统媒体会话的播放器（QQ 音乐、网易云、Spotify、浏览器等）都能显示。", 48);
+    RTxt(P, g_slimTwoTier ? L"媒体条上滚轮可调音量，双击专辑封面可打开正在播放的播放器。支持系统媒体会话的播放器（QQ 音乐、网易云、Spotify、浏览器等）都能显示。" : L"面板里可以拖动进度条和音量、一键静音、切换输出设备，点击正在播放的应用名可以打开它。支持系统媒体会话的播放器（QQ 音乐、网易云、Spotify、浏览器等）都能显示。", 48);
 
     P = 43;  /* ---- 标签与标签组管理（二级页面） ---- */
     TbLoad();
@@ -23880,6 +24107,11 @@ static void BuildRows(void) {
     PageFooter(P);
 
     P = 4;   /* ---- 小组件：个性化与布局 ---- */
+    RHdr(P, L"Dock 小组件");
+    RTog(P, L"时间与日期", &cfg.clock, L"在 Dock 右侧显示时间与日期，点击打开日历"); Perf(2);
+    RLink(P, L"时间与日期样式…", 24, L"显示内容、日期格式、秒数、字体颜色等");
+    RTog(P, L"媒体控制（SMTC）", &cfg.mediaW, L"读取系统媒体会话，显示正在播放的音乐或视频"); Perf(1);
+    RLink(P, L"媒体控制设置…", 48, L"面板材质、模糊度、不透明度等");
     RHdr(P, L"个性化");
     RTog(P,L"小组件颜色自定义",&cfg.wColorOn,L"关闭时使用自动配色，保留已设置的颜色");
     RTheme(P, L"小组件外观", &cfg.widgetAppearance, 0, 0);
@@ -23899,8 +24131,6 @@ static void BuildRows(void) {
     RSl(P, L"小组件与应用 Dock 的间距", &cfg.wDockGap, 0, 300, L" %");
     RSide(P, L"小组件位置", &cfg.wSide);
     RTxt(P, L"拖动 Dock 上的小组件即可调整顺序；左右侧 Dock 点击小组件入口后，可在列表中拖动排序。Dock 停靠在左侧或右侧时，小组件会收纳为一个 1×1 入口。", 44);
-    RTog(P, L"macOS 式顶部状态栏", &cfg.statusBar, L"把小组件放到屏幕顶部，像 macOS 菜单栏那样；开启后 Dock 不再显示这些小组件"); Perf(1);
-    RLink(P, L"状态栏设置", 11, NULL); Dep(&cfg.statusBar, 1, 0);
     PageFooter(P);
 
     P = 30;  /* ---- 小组件库（卡片式） ---- */
@@ -23991,10 +24221,10 @@ static void BuildRows(void) {
 
     P = 11;  /* ---- 状态栏（顶部状态栏） ---- */
     RHdr(P, L"开关");
-    RTog(P, L"状态栏", &cfg.statusBar, L"把小组件放到屏幕顶部，像 macOS 菜单栏那样：左侧 MiniDock 菜单，右侧时间 / 控制中心 / 托盘 / 电量等"); Perf(1);
+    RTog(P, L"状态栏", &cfg.statusBar, L"把小组件放到屏幕顶部，像 macOS 菜单栏那样：左侧 MiniDock Lite 菜单，右侧时间 / 控制中心 / 托盘 / 电量等"); Perf(1);
     int sbCfgStart = g_nrow;   /* everything below only exists while the status bar is on */
     RHdr(P, L"个性化");
-    RTog(P, L"显示 logo", &cfg.sbLogo, L"关闭时左上角显示“MiniDock”字样；开启后改为一个圆圈，不再显示字样");
+    RTog(P, L"显示 logo", &cfg.sbLogo, L"关闭时左上角显示“MiniDock Lite”字样；开启后改为一个圆圈，不再显示字样");
     RTog(P, L"文字与字体深色模式不同", &cfg.sbFgSplit, L"开启后可分别设置深色 / 浅色模式下的文字与图标颜色；默认浅色模式为黑色，深色模式为白色");
     RCol(P, L"文字与图标颜色（深色模式）", &cfg.sbFgD); Dep(&cfg.sbFgSplit, 1, 0);
     RCol(P, L"文字与图标颜色（浅色模式）", &cfg.sbFgL); Dep(&cfg.sbFgSplit, 1, 0);
@@ -24151,7 +24381,7 @@ static void BuildRows(void) {
     RTog(P, L"桌面卡片右键菜单", &cfg.cmDc, L"右键桌面卡片时弹出卡片菜单：锁定位置、调整大小、样式与内容设置等；关闭后右键不再弹出菜单");
     RTog(P, L"状态栏右键菜单", &cfg.cmSb, L"右键顶部状态栏的组件或标签时弹出对应菜单：组件开关与设置、标签编辑与移除、Dock 与状态栏显示方式等；关闭后右键不再弹出菜单");
     RHdr(P, L"系统右键菜单（资源管理器 / 桌面）");
-    RTog(P, L"在文件和文件夹的右键菜单中添加“固定到 MiniDock”", &cfg.pinMenu, L"右键任意文件 / 文件夹即可固定到 Dock（Windows 11 在“显示更多选项”里）");
+    RTog(P, L"在文件和文件夹的右键菜单中添加“固定到 MiniDock Lite”", &cfg.pinMenu, L"右键任意文件 / 文件夹即可固定到 Dock（Windows 11 在“显示更多选项”里）");
     PageFooter(P);
 
     P = 6;   /* ---- 性能 ---- */
@@ -25018,7 +25248,7 @@ static void PaintRow(GpGraphics *g, HDC dc, int i, int H, BOOL first) {
                 GdipSetPixelOffsetMode(g, 4);
                 tx = x + Sc(68);
             }
-            DrawTextBox(g, L"MiniDock", g_fontTitle, tx, y0 + Sc(18), w - Sc(150) - (tx - x), (float)Sc(36), cText, TRUE);
+            DrawTextBox(g, L"MiniDock Lite", g_fontTitle, tx, y0 + Sc(18), w - Sc(150) - (tx - x), (float)Sc(36), cText, TRUE);
             {
                 const WCHAR *ver = L"v" APPVER;
                 float vw = TextWidth(g, ver, g_font) + Sc(20), vx = x + w - vw;
@@ -25026,7 +25256,7 @@ static void PaintRow(GpGraphics *g, HDC dc, int i, int H, BOOL first) {
                 DrawCentered(g, ver, g_font, vx, y0 + Sc(22), vw, (float)Sc(26), cText);
             }
             DrawTextBox(g, L"极简、轻量、流畅的 Windows Dock，单文件免安装。", g_font, tx, y0 + Sc(58), w - (tx - x), (float)Sc(24), cSub, TRUE);
-            static const WCHAR *tg[] = { L"原生 C · Win32", L"GDI+ · DirectComposition", L"应用分组", L"启动台", L"控制中心", L"小组件", L"窗口预览", L"低占用" };
+            static const WCHAR *tg[] = { L"原生 C · Win32", L"GDI+ · DirectComposition", L"双层 Dock", L"启动台", L"毛玻璃", L"媒体控制", L"自动隐藏", L"低占用" };
             float px = x, py = y0 + Sc(94), ph = (float)Sc(26), gap = (float)Sc(8);
             for (int i = 0; i < 8; i++) {
                 float pw = TextWidth(g, tg[i], g_font) + Sc(22);
@@ -25035,7 +25265,7 @@ static void PaintRow(GpGraphics *g, HDC dc, int i, int H, BOOL first) {
                 DrawCentered(g, tg[i], g_font, px, py, pw, ph, cSub);
                 px += pw + gap;
             }
-            DrawCentered(g, L"作者 Wangcy  ·  MIT 许可证  ·  github.com/wang01116/MiniDock", g_font, g_x0, y0 + Sc(166), g_cwW, (float)Sc(22), cSub);
+            DrawCentered(g, L"基于 Wangcy 的 MiniDock  ·  MIT 许可证  ·  MiniDock Lite v" APPVER, g_font, g_x0, y0 + Sc(166), g_cwW, (float)Sc(22), cSub);
         } else {
             RectF tr = { xl, r->y + Sc(6), g_cwW - Sc(36), r->h - Sc(8) };
             GpBrush *br;
@@ -25182,7 +25412,7 @@ static void PaintSettings(HDC dc, int W, int H) {
         }
     } else {
         DrawChevronLeft(g, (float)Sc(29), (float)Sc(30), cText);
-        DrawTextBox(g, L"MiniDock", g_fontTitle, (float)Sc(50), (float)Sc(18), sbw - Sc(58), (float)Sc(44), cText, TRUE);
+        DrawTextBox(g, L"MiniDock Lite", g_fontBrand, (float)Sc(50), (float)Sc(22), sbw - Sc(58), (float)Sc(40), cText, TRUE);
     }
     int top = ParentOf(g_page);
     float pillT = -1.f;
@@ -25375,7 +25605,7 @@ static void ExportScope(HWND h, const int *tops, int nt, const WCHAR *defName) {
     OPENFILENAMEW o;
     ZeroMemory(&o, sizeof o);
     o.lStructSize = sizeof o; o.hwndOwner = h;
-    o.lpstrFilter = L"MiniDock 设置 (*.mdset)\0*.mdset\0";
+    o.lpstrFilter = L"MiniDock Lite 设置 (*.mdset)\0*.mdset\0";
     o.lpstrFile = f; o.nMaxFile = MAX_PATH; o.lpstrDefExt = L"mdset";
     o.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
     if (!GetSaveFileNameW(&o)) return;
@@ -25399,7 +25629,7 @@ static void ExportScope(HWND h, const int *tops, int nt, const WCHAR *defName) {
         WriteFile(hf, &bom, 2, &wr, NULL);
         WriteFile(hf, w.b, (DWORD)(w.n * sizeof(WCHAR)), &wr, NULL);
         CloseHandle(hf);
-        MessageBoxW(h, L"已导出。", L"MiniDock", MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(h, L"已导出。", L"MiniDock Lite", MB_OK | MB_ICONINFORMATION);
     }
     HeapFree(GetProcessHeap(), 0, w.b);
 }
@@ -25409,7 +25639,7 @@ static void ImportScope(HWND h, const int *tops, int nt) {
     OPENFILENAMEW o;
     ZeroMemory(&o, sizeof o);
     o.lStructSize = sizeof o; o.hwndOwner = h;
-    o.lpstrFilter = L"MiniDock 设置 (*.mdset)\0*.mdset\0";
+    o.lpstrFilter = L"MiniDock Lite 设置 (*.mdset)\0*.mdset\0";
     o.lpstrFile = f; o.nMaxFile = MAX_PATH; o.Flags = OFN_FILEMUSTEXIST;
     if (!GetOpenFileNameW(&o)) return;
     int n = 0;
@@ -25426,14 +25656,14 @@ static void ImportScope(HWND h, const int *tops, int nt) {
     BuildRows();
     WCHAR msg[64];
     wsprintfW(msg, n ? L"已导入 %d 项设置。" : L"该文件中没有适用于此处的设置。", n);
-    MessageBoxW(h, msg, L"MiniDock", MB_OK | MB_ICONINFORMATION);
+    MessageBoxW(h, msg, L"MiniDock Lite", MB_OK | MB_ICONINFORMATION);
 }
 
 /* ---- moving the data folder ---- */
 static void DefaultDataDir(WCHAR *out) {
     WCHAR ap[MAX_PATH];
     SHGetFolderPathW(NULL, CSIDL_APPDATA, NULL, 0, ap);
-    PathCombineW(out, ap, L"MiniDock");
+    PathCombineW(out, ap, L"MiniDock Lite");
 }
 
 static void CopyDirFiles(const WCHAR *from, const WCHAR *to) {
@@ -25494,7 +25724,7 @@ static void MoveDataDir(HWND h, const WCHAR *newDir) {
     lstrcpyW(g_iconDir, newIcons);
     SaveNow();
     BuildRows();
-    MessageBoxW(h, L"配置文件位置已更改，并已复制现有配置与图标。", L"MiniDock", MB_OK | MB_ICONINFORMATION);
+    MessageBoxW(h, L"配置文件位置已更改，并已复制现有配置与图标。", L"MiniDock Lite", MB_OK | MB_ICONINFORMATION);
 }
 
 /* delete every stored configuration (settings, pinned icons, application groups, launchpad layout,
@@ -25548,7 +25778,7 @@ static void ResetEverything(HWND h) {
     ReloadAllIcons();
     UpdateGeometry();
     Kick();
-    MessageBoxW(h, L"已删除所有配置并恢复默认。\n\n现在可以重新把应用拖到 Dock 上，或在“图标与项目”里一键添加常用图标。", L"MiniDock", MB_OK | MB_ICONINFORMATION);
+    MessageBoxW(h, L"已删除所有配置并恢复默认。\n\n现在可以重新把应用拖到 Dock 上，或在“图标与项目”里一键添加常用图标。", L"MiniDock Lite", MB_OK | MB_ICONINFORMATION);
 }
 
 /* ---- hotkey capture dialog ---- */
@@ -25630,7 +25860,7 @@ static void CaptureHotkeyEx(HWND owner, int which) {
         BOOL dup = (c.mods == cfg.hkMods && c.vk == cfg.hkVk && which != 0) || (c.mods == cfg.lpHkMods && c.vk == cfg.lpHkVk && which != 1);
         for (int q = 0; q < 5; q++) if (which != 2 + q && cfg.hkV[q] && c.mods == cfg.hkM[q] && c.vk == cfg.hkV[q]) dup = TRUE;
         if (dup) {   /* both shortcuts on one chord cannot work */
-            MessageBoxW(owner, L"这个快捷键已被 MiniDock 的另一个快捷键占用，请换一个。", L"MiniDock", MB_OK | MB_ICONINFORMATION);
+            MessageBoxW(owner, L"这个快捷键已被 MiniDock Lite 的另一个快捷键占用，请换一个。", L"MiniDock Lite", MB_OK | MB_ICONINFORMATION);
             return;
         }
         if (which >= 2) { cfg.hkM[which - 2] = c.mods; cfg.hkV[which - 2] = c.vk; }
@@ -25658,7 +25888,7 @@ static void ResetCurrentPage(HWND h, int page) {
         *v=*(int*)((BYTE*)&g_defaultCfg+off);changed++; }
     }
     if (!changed) {
-        MessageBoxW(h, L"此页面没有可重置的配置项。", L"MiniDock", MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(h, L"此页面没有可重置的配置项。", L"MiniDock Lite", MB_OK | MB_ICONINFORMATION);
         return;
     }
     ApplySettings();
@@ -25691,10 +25921,10 @@ static void DoAct(HWND h, int act) {
     case A_STYLEEXP: { int t[2] = { 1, 3 }; ExportScope(h, t, 2, L"MiniDock-Dock样式.mdset"); break; }
     case A_STYLEIMP: { int t[2] = { 1, 3 }; ImportScope(h, t, 2); break; }
     case A_RESET:
-        if (MessageBoxW(h, L"确定恢复默认的外观与行为设置吗？（已固定的图标不会被删除）", L"MiniDock", MB_YESNO | MB_ICONQUESTION) == IDYES) { DefaultCfg(); ApplySettings(); ReloadAllIcons(); BuildRows(); }
+        if (MessageBoxW(h, L"确定恢复默认的外观与行为设置吗？（已固定的图标不会被删除）", L"MiniDock Lite", MB_YESNO | MB_ICONQUESTION) == IDYES) { DefaultCfg(); ApplySettings(); ReloadAllIcons(); BuildRows(); }
         break;
     case A_RESETALL:
-        if (MessageBoxW(h, L"确定删除所有配置并恢复默认吗？\n\n会清除：全部设置、Dock 上的图标与应用组、启动台布局、自定义图标。\n此操作不可撤销，建议先用“导出完整配置”备份。", L"MiniDock", MB_YESNO | MB_ICONWARNING) != IDYES) break;
+        if (MessageBoxW(h, L"确定删除所有配置并恢复默认吗？\n\n会清除：全部设置、Dock 上的图标与应用组、启动台布局、自定义图标。\n此操作不可撤销，建议先用“导出完整配置”备份。", L"MiniDock Lite", MB_YESNO | MB_ICONWARNING) != IDYES) break;
         ResetEverything(h);
         BuildRows();
         break;
@@ -25731,23 +25961,23 @@ static void DoAct(HWND h, int act) {
     case A_TBGRP: TbAddGroup(); BuildRows(); SettingsRedraw(); break;
     case A_CWADD: CwAdd(); BuildRows(); SettingsRedraw(); break;
     case A_TBCLR:
-        if (MessageBoxW(g_hset, L"确定清空自定义功能区里的全部标签和标签组吗？", L"MiniDock", MB_YESNO | MB_ICONQUESTION) == IDYES) { TbLoad(); TbFreeAll(); g_tbLoaded = 1; TbSave(); BuildRows(); SettingsRedraw(); }
+        if (MessageBoxW(g_hset, L"确定清空自定义功能区里的全部标签和标签组吗？", L"MiniDock Lite", MB_YESNO | MB_ICONQUESTION) == IDYES) { TbLoad(); TbFreeAll(); g_tbLoaded = 1; TbSave(); BuildRows(); SettingsRedraw(); }
         break;
     case A_TBEXP: case A_TBIMP: {
         WCHAR f[MAX_PATH] = L"minidock-topbar.txt";
         OPENFILENAMEW o;
         ZeroMemory(&o, sizeof o);
         o.lStructSize = sizeof o; o.hwndOwner = g_hset; o.lpstrFile = f; o.nMaxFile = MAX_PATH;
-        o.lpstrFilter = L"MiniDock 标签配置 (*.txt)\0*.txt\0所有文件\0*.*\0"; o.lpstrDefExt = L"txt";
+        o.lpstrFilter = L"MiniDock Lite 标签配置 (*.txt)\0*.txt\0所有文件\0*.*\0"; o.lpstrDefExt = L"txt";
         if (act == A_TBEXP) {
             o.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
             TbLoad();
-            if (GetSaveFileNameW(&o) && !TbWriteFile(f)) MessageBoxW(g_hset, L"无法写入这个文件。", L"MiniDock", MB_OK | MB_ICONWARNING);
+            if (GetSaveFileNameW(&o) && !TbWriteFile(f)) MessageBoxW(g_hset, L"无法写入这个文件。", L"MiniDock Lite", MB_OK | MB_ICONWARNING);
         } else {
             o.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST;
             f[0] = 0;
             if (GetOpenFileNameW(&o)) {
-                if (!TbReadFile(f)) MessageBoxW(g_hset, L"无法读取这个文件。", L"MiniDock", MB_OK | MB_ICONWARNING);
+                if (!TbReadFile(f)) MessageBoxW(g_hset, L"无法读取这个文件。", L"MiniDock Lite", MB_OK | MB_ICONWARNING);
                 else { TbSave(); BuildRows(); SettingsRedraw(); }
             }
         }
@@ -25755,7 +25985,7 @@ static void DoAct(HWND h, int act) {
     case A_TABADD: {
         WCHAR nm[32] = L"";
         TabMgrLoad();
-        if (g_tmN >= 8) MessageBoxW(g_hset, L"标签页最多 8 个。", L"MiniDock", MB_OK | MB_ICONINFORMATION);
+        if (g_tmN >= 8) MessageBoxW(g_hset, L"标签页最多 8 个。", L"MiniDock Lite", MB_OK | MB_ICONINFORMATION);
         else if (InputBox(g_hset, L"添加标签页", L"名称：", nm, 32, NULL, NULL, 0)) {
             StrTrimW(nm, L" \t");
             if (nm[0]) {
@@ -25806,14 +26036,14 @@ static void DoAct(HWND h, int act) {
                     DWORD n = GetPrivateProfileSectionW(secs[k], buf, 16383, f);
                     if (n) WritePrivateProfileSectionW(secs[k], buf, g_ini);
                 }
-                MessageBoxW(h, L"已导入。下次打开控制中心时生效。", L"MiniDock", MB_OK | MB_ICONINFORMATION);
+                MessageBoxW(h, L"已导入。下次打开控制中心时生效。", L"MiniDock Lite", MB_OK | MB_ICONINFORMATION);
             }
         }
         HeapFree(GetProcessHeap(), 0, buf);
         break;
     }
     case A_CCRESET:
-        if (MessageBoxW(h, L"恢复控制中心的默认卡片布局？自定义卡片会被移除。", L"MiniDock", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+        if (MessageBoxW(h, L"恢复控制中心的默认卡片布局？自定义卡片会被移除。", L"MiniDock Lite", MB_YESNO | MB_ICONQUESTION) == IDYES) {
             WritePrivateProfileSectionW(L"Cc", NULL, g_ini);
             WritePrivateProfileSectionW(L"CcCustom", NULL, g_ini);
         }
@@ -25825,7 +26055,7 @@ static void DoAct(HWND h, int act) {
         ZeroMemory(&b, sizeof b);
         b.hwndOwner = h; b.lpszTitle = L"选择新的配置文件夹"; b.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE;
         LPITEMIDLIST pi = SHBrowseForFolderW(&b);
-        if (pi) { WCHAR d[MAX_PATH]; if (SHGetPathFromIDListW(pi, d)) { WCHAR full[MAX_PATH]; PathCombineW(full, d, L"MiniDock"); MoveDataDir(h, full); } CoTaskMemFree(pi); }
+        if (pi) { WCHAR d[MAX_PATH]; if (SHGetPathFromIDListW(pi, d)) { WCHAR full[MAX_PATH]; PathCombineW(full, d, L"MiniDock Lite"); MoveDataDir(h, full); } CoTaskMemFree(pi); }
         break;
     }
     case A_LOCRESET: { WCHAR d[MAX_PATH]; DefaultDataDir(d); MoveDataDir(h, d); break; }
@@ -25856,7 +26086,7 @@ static void DoAct(HWND h, int act) {
     case A_DCARR: DcArrange(); break;
     case A_WXCITY: WxAskCity(); break;
     case A_WXNOW: WxRefreshNow(); break;
-    case A_DCCLR: if (MessageBoxW(h, L"确定移除桌面上的全部卡片吗？", L"MiniDock", MB_YESNO | MB_ICONQUESTION) == IDYES) { DcClearAll(); BuildRows(); } break;
+    case A_DCCLR: if (MessageBoxW(h, L"确定移除桌面上的全部卡片吗？", L"MiniDock Lite", MB_YESNO | MB_ICONQUESTION) == IDYES) { DcClearAll(); BuildRows(); } break;
     case A_ALLWIDGETON:
         cfg.clock = 1; cfg.notes = 1; cfg.notifyW = 1; cfg.ctrlCenter = 1; cfg.resMon = 1; cfg.modeW = 1; cfg.focusW = 1; cfg.trayW = 1; cfg.toolW = 1; cfg.powerW = 1; cfg.battW = 1; cfg.imeW = 1; cfg.sbIme = 1; cfg.privW = 1; cfg.deskW = 1; cfg.netW = 1; cfg.ttW = 1; cfg.hicW = 1; cfg.wxW = 1;
         ApplySettings(); break;   /* reflections keep their own setting */
@@ -25872,7 +26102,7 @@ static void DoAct(HWND h, int act) {
         break;
     }
     case A_DARKMATCH: {
-        if (!g_darkBatchDir[0]) { MessageBoxW(h, L"请先选择深色图标文件夹。", L"MiniDock", MB_OK | MB_ICONWARNING); break; }
+        if (!g_darkBatchDir[0]) { MessageBoxW(h, L"请先选择深色图标文件夹。", L"MiniDock Lite", MB_OK | MB_ICONWARNING); break; }
         RunDarkMatch();
         int ok = 0, miss = 0;
         for (int i = 0; i < nItems; i++) {
@@ -25895,7 +26125,7 @@ static void DoAct(HWND h, int act) {
         break;
     }
     case A_AUTOMATCH: {
-        if (!g_batchDir[0]) { MessageBoxW(h, L"请先选择图标所在的文件夹。", L"MiniDock", MB_OK | MB_ICONWARNING); break; }
+        if (!g_batchDir[0]) { MessageBoxW(h, L"请先选择图标所在的文件夹。", L"MiniDock Lite", MB_OK | MB_ICONWARNING); break; }
         RunMatch();
         int ok = 0, miss = 0;
         WCHAR list[600] = L"";
@@ -25958,7 +26188,7 @@ static void DoAct(HWND h, int act) {
             if (e >= 0 && e < g_ntb) {
                 WCHAR msg[120];
                 wsprintfW(msg, L"确定移除“%s”吗？", g_tb[e]->c.name);
-                if (MessageBoxW(g_hset, msg, L"MiniDock", MB_YESNO | MB_ICONQUESTION) == IDYES) { TbDelTop(e); BuildRows(); SettingsRedraw(); }
+                if (MessageBoxW(g_hset, msg, L"MiniDock Lite", MB_YESNO | MB_ICONQUESTION) == IDYES) { TbDelTop(e); BuildRows(); SettingsRedraw(); }
             }
             break;
         }
@@ -25977,7 +26207,7 @@ static void DoAct(HWND h, int act) {
             int e = act - A_CWDEL;
             WCHAR msg[120];
             wsprintfW(msg, L"确定删除自定义小组件“%s”吗？", g_cw[e].c.name);
-            if (MessageBoxW(g_hset, msg, L"MiniDock", MB_YESNO | MB_ICONQUESTION) == IDYES) { CwDelete(e); BuildRows(); SettingsRedraw(); }
+            if (MessageBoxW(g_hset, msg, L"MiniDock Lite", MB_YESNO | MB_ICONQUESTION) == IDYES) { CwDelete(e); BuildRows(); SettingsRedraw(); }
             break;
         }
         if (act >= A_TABUP && act < A_TABUP + 8) {   /* tab manager: up */
@@ -26019,13 +26249,13 @@ static void DoAct(HWND h, int act) {
             if (e >= 0 && e < g_tmN && g_tmN > 1) {
                 WCHAR msg[160];
                 wsprintfW(msg, L"确定删除标签页“%s”吗？\n\n其中的图标仍保留在“全部”里，但这个标签页里的排列和文件夹会丢失。", g_tmName[e]);
-                if (MessageBoxW(g_hset, msg, L"MiniDock", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+                if (MessageBoxW(g_hset, msg, L"MiniDock Lite", MB_YESNO | MB_ICONQUESTION) == IDYES) {
                     for (int k = e; k + 1 < g_tmN; k++) { lstrcpynW(g_tmName[k], g_tmName[k + 1], 32); g_tmId[k] = g_tmId[k + 1]; }
                     LpTabColDel(e, g_tmN);
                     g_tmN--;
                     LpTabsWrite(g_tmName, g_tmId, g_tmN); ScheduleSave(); BuildRows(); SettingsRedraw();
                 }
-            } else if (g_tmN <= 1) MessageBoxW(g_hset, L"至少要保留一个标签页。", L"MiniDock", MB_OK | MB_ICONINFORMATION);
+            } else if (g_tmN <= 1) MessageBoxW(g_hset, L"至少要保留一个标签页。", L"MiniDock Lite", MB_OK | MB_ICONINFORMATION);
             break;
         }
         if (act >= A_TABCOLOR && act < A_TABCOLOR + 8) {
@@ -26051,7 +26281,7 @@ static void DoAct(HWND h, int act) {
             if (e >= 0 && e < g_neng) {
                 WCHAR msg[160];
                 wsprintfW(msg, L"确定删除搜索引擎“%s”吗？", g_eng[e].name);
-                if (MessageBoxW(g_hset, msg, L"MiniDock", MB_YESNO | MB_ICONQUESTION) == IDYES) {
+                if (MessageBoxW(g_hset, msg, L"MiniDock Lite", MB_YESNO | MB_ICONQUESTION) == IDYES) {
                     for (int k = e; k + 1 < g_neng; k++) g_eng[k] = g_eng[k + 1];
                     g_neng--;
                     SrchEngSave(); BuildRows(); SettingsRedraw();
@@ -26532,7 +26762,7 @@ static void ShowSettings(int page) {
         if (py < wa.top + 8) py = wa.top + 8;
         if (py + hh > wa.bottom - 8) py = wa.bottom - 8 - hh;
         if (py < wa.top + 8) py = wa.top + 8;
-        g_hset = CreateWindowExW(0, CLS_SET, L"MiniDock 设置", WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME | WS_CLIPCHILDREN,
+        g_hset = CreateWindowExW(0, CLS_SET, L"MiniDock Lite 设置", WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_THICKFRAME | WS_CLIPCHILDREN,
                                  px, py, ww, hh, NULL, NULL, g_inst, NULL);
     }
     if (!g_hset) return;
@@ -26579,7 +26809,7 @@ static void AddTray(void) {
     g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     g_nid.uCallbackMessage = WM_APP_TRAY;
     g_nid.hIcon = LoadIconW(g_inst, MAKEINTRESOURCEW(1));
-    lstrcpyW(g_nid.szTip, L"MiniDock");
+    lstrcpyW(g_nid.szTip, L"MiniDock Lite");
     if (!cfg.trayHide) Shell_NotifyIconW(NIM_ADD, &g_nid);
 }
 
@@ -26714,7 +26944,7 @@ static void ApplyTaskbarEdge(void) {
     const WCHAR *msg = top
         ? L"任务栏已设为显示在屏幕顶部。\n\n该位置需要重启资源管理器才会生效，现在重启吗？\n（会关闭已打开的文件夹窗口，请先保存工作）"
         : L"任务栏已恢复为显示在屏幕底部。\n\n需要重启资源管理器才会生效，现在重启吗？\n（会关闭已打开的文件夹窗口，请先保存工作）";
-    if (MessageBoxW(g_hwnd, msg, L"MiniDock", MB_YESNO | MB_ICONQUESTION) == IDYES) RestartExplorer();
+    if (MessageBoxW(g_hwnd, msg, L"MiniDock Lite", MB_YESNO | MB_ICONQUESTION) == IDYES) RestartExplorer();
 }
 /* Only the taskbar's plate is made see-through (the DWM accent policy, as translucent-taskbar tools do): the icons and the tasks keep full strength.
    The old way (whole-window layered alpha) faded them together with the plate. */
@@ -26770,6 +27000,7 @@ static void ApplyTaskbar(void) {
     if (g_hwnd) UpdateGeometry();
 }
 
+static int g_lastTrayHide = -1;
 static void ApplySettings(void) {
     if(cfg.lpMat<0||cfg.lpMat>2)cfg.lpMat=1;
     if(cfg.sbMat<0||cfg.sbMat>2)cfg.sbMat=0;
@@ -26782,7 +27013,7 @@ static void ApplySettings(void) {
     static DWORD lastGrpSig;
     static int lastLog = -1;
     if (lastLog != cfg.logCollect) { lastLog = cfg.logCollect; if (cfg.logCollect) LogEvent(L"log-collection-enabled", 0); }
-    static int lastTrayHide = -1, lastMinAnim = -1, lastNotes = -1, lastClockInterval = -1, lastNotifyW = -1, lastPin = -2;
+    static int lastMinAnim = -1, lastNotes = -1, lastClockInterval = -1, lastNotifyW = -1, lastPin = -2;
     if (cfg.zoomSize < cfg.iconSize) cfg.zoomSize = cfg.iconSize;
     int need = CacheFor(Pxs(cfg.zoom ? (cfg.zoomSize > cfg.iconSize ? cfg.zoomSize : cfg.iconSize) : cfg.iconSize));
     if (need > g_cacheSize) { g_cacheSize = need; ReloadAllIcons(); }
@@ -26795,14 +27026,14 @@ static void ApplySettings(void) {
       if (lastTop != cfg.dockTop) { lastTop = cfg.dockTop; if (g_hwnd) SetWindowPos(g_hwnd, DockZ(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); } }
     UpdateTheme();
     RefreshAccent();
-    if (cfg.mode == 0) { gHideTgt = 0; KillTimer(g_hwnd, T_HIDE); }
+    if (cfg.mode == 0 && !cfg.maxNoDock) { gHideTgt = 0; KillTimer(g_hwnd, T_HIDE); }
     else { SetTimer(g_hwnd, T_HIDE, 120, NULL); gLastNear = GetTickCount(); }
-    if (cfg.trayHide != lastTrayHide) { lastTrayHide = cfg.trayHide; if (cfg.trayHide) Shell_NotifyIconW(NIM_DELETE, &g_nid); else AddTray(); }
+    if (!g_booting && cfg.trayHide != g_lastTrayHide) { g_lastTrayHide = cfg.trayHide; if (cfg.trayHide) Shell_NotifyIconW(NIM_DELETE, &g_nid); else AddTray(); }
     EnsureHotkey();
     { int effective = MinAnimActive() ? 1 : 0, sig = effective ? 1 + (cfg.minStyle == 1) : 0; if (sig != lastMinAnim) { lastMinAnim = sig; SetMinHook(effective); } }
     if (g_hwnd) {
         if (EcoActive()) KillTimer(g_hwnd, T_FROST);
-        else { UINT ms = (UINT)(cfg.frostHold < 1 ? 1 : cfg.frostHold > 10 ? 10 : cfg.frostHold) * 1000; SetTimer(g_hwnd, T_FROST, ms, NULL); }
+        else SetTimer(g_hwnd, T_FROST, 300, NULL);
     }
     HideTaskbarButton(g_hwnd);
     {   /* rebuilding every group icon is expensive: only do it when something they are drawn from changed
@@ -26862,7 +27093,7 @@ static void SetPinMenu(BOOL on) {   /* "Pin to MiniDock" in the Explorer / deskt
         if (!on) { SHDeleteKeyW(HKEY_CURRENT_USER, roots[i]); continue; }
         HKEY k;
         if (RegCreateKeyExW(HKEY_CURRENT_USER, roots[i], 0, NULL, 0, KEY_WRITE, NULL, &k, NULL) == ERROR_SUCCESS) {
-            RegSetValueExW(k, NULL, 0, REG_SZ, (const BYTE *)L"固定到 MiniDock", (DWORD)(sizeof(L"固定到 MiniDock")));
+            RegSetValueExW(k, NULL, 0, REG_SZ, (const BYTE *)L"固定到 MiniDock Lite", (DWORD)(sizeof(L"固定到 MiniDock Lite")));
             RegSetValueExW(k, L"Icon", 0, REG_SZ, (const BYTE *)ico, (DWORD)((lstrlenW(ico) + 1) * sizeof(WCHAR)));
             RegCloseKey(k);
         }
@@ -27260,13 +27491,13 @@ static DWORD WINAPI UpdDlBody(LPVOID pp) {
             okx = WaitForSingleObject(pi.hProcess, 90000) == WAIT_OBJECT_0;
             CloseHandle(pi.hThread); CloseHandle(pi.hProcess);
         }
-        if (!okx || !UpdFindExe(ex, 0, newExe)) { UpdFail(L"更新包解压失败，或压缩包中没有 MiniDock 程序。"); return 0; }
+        if (!okx || !UpdFindExe(ex, 0, newExe)) { UpdFail(L"更新包解压失败，或压缩包中没有 MiniDock Lite 程序。"); return 0; }
     } else lstrcpyW(newExe, file);
     {   /* the download carries a "from the internet" mark; do not let it follow the copy that replaces the old exe */
         WCHAR ads[MAX_PATH + 24]; wsprintfW(ads, L"%s:Zone.Identifier", newExe); DeleteFileW(ads);
     }
-    if (!UpdIsPe64(newExe)) { UpdFail(L"下载的文件不是有效的 64 位 MiniDock 程序，已放弃更新。"); return 0; }
-    lstrcpyW(g_updText, L"下载完成，MiniDock 将自动重启以完成更新…");
+    if (!UpdIsPe64(newExe)) { UpdFail(L"下载的文件不是有效的 64 位 MiniDock Lite 程序，已放弃更新。"); return 0; }
+    lstrcpyW(g_updText, L"下载完成，MiniDock Lite 将自动重启以完成更新…");
     if (g_hwnd) PostMessageW(g_hwnd, WM_APP_UPD, 0, 0);
     WCHAR cmd[2 * MAX_PATH + 64];
     wsprintfW(cmd, L"\"%s\" --apply-update \"%s\" %lu", newExe, g_exe, GetCurrentProcessId());
@@ -27473,7 +27704,7 @@ static BOOL UpdDialog(void) {
     UdCtx c = { 0, 0, g_updNew ? 1 : (g_updTag[0] ? 0 : 2) };
     RECT wa = g_mi.rcWork, r = { 0, 0, Sc(520), Sc(428) };
     AdjustWindowRectEx(&r, WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_TOPMOST);
-    HWND h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_DLGMODALFRAME, L"MiniDockUpd", L"MiniDock 检查更新", WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
+    HWND h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_DLGMODALFRAME, L"MiniDockUpd", L"MiniDock Lite 检查更新", WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_VISIBLE,
                              (wa.left + wa.right - (r.right - r.left)) / 2, (wa.top + wa.bottom - (r.bottom - r.top)) / 2, r.right - r.left, r.bottom - r.top, NULL, NULL, g_inst, &c);
     if (!h) return FALSE;
     DarkTitleBar(h);
@@ -27489,7 +27720,7 @@ static MD_UW void UpdateWindowFlow(void) {
     static BOOL busy; if (busy) return;   /* the download progress message must not open the window again on top of itself */
     busy = TRUE;
     MD_TRY { if (UpdDialog()) StartSelfUpdate(); }
-    MD_CATCH { MessageBoxW(g_hset, L"显示更新窗口时出错，已取消。请到发布页手动下载。", L"MiniDock 更新", MB_OK | MB_ICONWARNING); ShellExecuteW(NULL, L"open", GH_REPO L"/releases", NULL, NULL, SW_SHOWNORMAL); }
+    MD_CATCH { MessageBoxW(g_hset, L"显示更新窗口时出错，已取消。请到发布页手动下载。", L"MiniDock Lite 更新", MB_OK | MB_ICONWARNING); ShellExecuteW(NULL, L"open", GH_REPO L"/releases", NULL, NULL, SW_SHOWNORMAL); }
     busy = FALSE;
     SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
 }
@@ -27501,7 +27732,7 @@ static void StartSelfUpdate(void) {
     wsprintfW(probe, L"%s.updtest", g_exe);
     HANDLE t = CreateFileW(probe, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
     if (t == INVALID_HANDLE_VALUE) {
-        MessageBoxW(g_hset, L"MiniDock 所在文件夹没有写入权限，无法自动替换。\n将为你打开发布页面，请手动下载。", L"MiniDock 更新", MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(g_hset, L"MiniDock Lite 所在文件夹没有写入权限，无法自动替换。\n将为你打开发布页面，请手动下载。", L"MiniDock Lite 更新", MB_OK | MB_ICONINFORMATION);
         ShellExecuteW(NULL, L"open", g_updUrl[0] ? g_updUrl : GH_REPO L"/releases", NULL, NULL, SW_SHOWNORMAL);
         return;
     }
@@ -27532,7 +27763,7 @@ static int ApplyUpdateMain(const WCHAR *target, DWORD pid) {
     wsprintfW(cmd, ok ? L"\"%s\" --updated" : L"\"%s\"", target);
     lstrcpyW(dir, target); PathRemoveFileSpecW(dir);
     if (CreateProcessW(target, cmd, NULL, NULL, FALSE, 0, NULL, dir, &si, &pi)) { CloseHandle(pi.hThread); CloseHandle(pi.hProcess); }
-    if (!ok) MessageBoxW(NULL, L"更新失败：无法替换旧版本文件，已保留并重新启动旧版本。\n可到 https://github.com/wang01116/MiniDock/releases 手动下载。", L"MiniDock 更新", MB_OK | MB_ICONWARNING);
+    if (!ok) MessageBoxW(NULL, L"更新失败：无法替换旧版本文件，已保留并重新启动旧版本。\n可到 https://github.com/wang01116/MiniDock/releases 手动下载。", L"MiniDock Lite 更新", MB_OK | MB_ICONWARNING);
     return 0;
 }
 /* after an update: remove the renamed old exe and the temp folder, retrying while the helper winds down */
@@ -27551,6 +27782,13 @@ static DWORD WINAPI UpdCleanThread(LPVOID pp) {
 
 /* ======================= dock window ======================= */
 static int WidgetAt(float u, float v) {
+    if (g_slimTwoTier) {
+        for (int k = 0; k < g_wn; k++) {
+            int id = g_wk[k];
+            if (u >= g_wU[id] - 3 && u <= g_wU[id] + g_wWid[id] + 3 && v >= g_slimR2Y - 4 && v <= g_slimR2Y + g_slimR2H + 4) return id;
+        }
+        return -1;
+    }
     if (g_wHub && g_wn > 0) {
         int id = g_wk[0];
         if (u >= g_wU[id] && u <= g_wU[id] + M.barH && v >= barTop - 4 && v <= barTop + M.barH + 4) return W_HUB;
@@ -27852,11 +28090,13 @@ static void ShowWidgetMenu(int id) {
     if (fgBefore == g_hwnd || fgBefore == g_sb) fgBefore = NULL;
     int n = 0;
     n = CmAdd(m, n, 1, L"关闭此小组件", CM_RED);
-    n = CmAdd(m, n, 0, L"", CM_SEP);
-    n = CmAdd(m, n, 2, cfg.wSide ? L"小组件移到 Dock 右侧" : L"小组件移到 Dock 左侧", 0);
-    if (g_wn > 1) n = CmAdd(m, n, 3, L"交换小组件顺序", 0);
-    n = CmAdd(m, n, 5, (id == W_MEDIA ? cfg.mdWide : (cfg.wideMask & (1 << id))) ? L"恢复单倍宽度" : L"双倍宽度", 0);
-    n = CmAdd(m, n, 6, L"加入小组件组", 0);
+    if (!g_slimTwoTier) {
+        n = CmAdd(m, n, 0, L"", CM_SEP);
+        n = CmAdd(m, n, 2, cfg.wSide ? L"小组件移到 Dock 右侧" : L"小组件移到 Dock 左侧", 0);
+        if (g_wn > 1) n = CmAdd(m, n, 3, L"交换小组件顺序", 0);
+        n = CmAdd(m, n, 5, (id == W_MEDIA ? cfg.mdWide : (cfg.wideMask & (1 << id))) ? L"恢复单倍宽度" : L"双倍宽度", 0);
+        n = CmAdd(m, n, 6, L"加入小组件组", 0);
+    }
     if (id == W_IME || id == W_BATT) n = CmAdd(m, n, 0, L"", CM_SEP);
     if (id == W_IME) {
         n = CmAdd(m, n, 9, L"显示触摸键盘", 0);
@@ -27874,8 +28114,7 @@ static void ShowWidgetMenu(int id) {
     n = CmAdd(m, n, 0, L"", CM_SEP);
     if (WidgetSubPage(id)) n = CmAdd(m, n, 15, L"当前小组件设置…", 0);
     n = CmAdd(m, n, 4, L"小组件设置…", 0);
-    n = CmAdd(m, n, 12, L"添加小组件…", 0);
-    n = CmAdd(m, n, 16, L"打开状态栏", cfg.statusBar ? CM_DIS : 0);   /* v3.3.1: jump straight to the status bar from a widget */
+    n = CmAdd(m, n, 12, L"管理 Dock 小组件…", 0);
     POINT p;
     GetCursorPos(&p);
     gMenuOpen = TRUE;
@@ -27892,8 +28131,7 @@ static void ShowWidgetMenu(int id) {
     }
     else if (r == 5) { if (id == W_MEDIA) cfg.mdWide = !cfg.mdWide; else cfg.wideMask ^= (1 << id); }
     else if (r == 6) WgAdd(id);
-    else if (r == 12) { ShowSettings(30); return; }
-    else if (r == 16) { cfg.statusBar = 1; ApplySettings(); ScheduleSave(); }   /* v3.3.1: 打开状态栏 */
+    else if (r == 12) { ShowSettings(4); return; }
     else if (r == 15) { ShowSettings(WidgetSubPage(id)); Kick(); return; }
     else if (r == 7) ShellExecuteW(NULL, L"open", L"ms-settings:regionlanguage", NULL, NULL, SW_SHOWNORMAL);
     else if (r == 9) ImeShowKeyboard();
@@ -27983,8 +28221,41 @@ static BOOL CALLBACK MaxProc(HWND h, LPARAM lp) {   /* the top-most real window 
     return FALSE;
 }
 static BOOL MaxWinHere(void) { MaxCtx c = { FALSE, FALSE }; EnumWindows(MaxProc, (LPARAM)&c); return c.found && c.res; }
+static void SlimMaxAutoHide(void) {
+    if (gForceHide) return;
+    POINT p;
+    GetCursorPos(&p);
+    RECT mr = g_mi.rcMonitor;
+    DWORD now = GetTickCount();
+    if (!MaxWinHere()) {
+        if (gHideTgt) { gHideTgt = 0; hover = FALSE; mouseU = -1; if (cfg.bgMode == 2 && !EcoActive()) UpdateFrostForce(); Kick(); }
+        return;
+    }
+    if (gSummonTick && now - gSummonTick < SUMMON_MS) {
+        gLastNear = now;
+        if (gHideTgt) { gHideTgt = 0; if (cfg.bgMode == 2 && !EcoActive()) UpdateFrostForce(); Kick(); }
+        return;
+    }
+    BOOL edgeHit = FALSE;
+    int band = Sc(8);
+    switch (cfg.edge) {
+    case E_TOP: edgeHit = p.y <= mr.top + band && p.x >= winX && p.x < winX + winW; break;
+    case E_LEFT: edgeHit = p.x <= mr.left + band && p.y >= winY && p.y < winY + winH; break;
+    case E_RIGHT: edgeHit = p.x >= mr.right - band && p.y >= winY && p.y < winY + winH; break;
+    default: edgeHit = p.y >= mr.bottom - band && p.x >= winX && p.x < winX + winW; break;
+    }
+    BOOL near_ = gHideTgt ? edgeHit : (edgeHit || CursorNearDock(p));
+    if (near_ || gMenuOpen || dragging || gapIdx >= 0 || g_pv) {
+        gLastNear = now;
+        if (gHideTgt) { gHideTgt = 0; if (cfg.bgMode == 2 && !EcoActive()) UpdateFrostForce(); Kick(); }
+        return;
+    }
+    if (!gHideTgt && now - gLastNear > 320) { gHideTgt = 1; hover = FALSE; mouseU = -1; Kick(); }
+}
+
 static void OnAutoHide(void) {
-    if (cfg.mode == 0 || gForceHide) return;
+    if (cfg.mode == 0) { if (cfg.maxNoDock) SlimMaxAutoHide(); return; }
+    if (gForceHide) return;
     POINT p;
     GetCursorPos(&p);
     RECT mr = g_mi.rcMonitor;
@@ -28008,7 +28279,7 @@ static void OnAutoHide(void) {
         if (gHideTgt) return;
     }
     BOOL edgeHit = FALSE;
-    int band = Sc(2);
+    int band = Sc(8);
     switch (cfg.edge) {
     case E_TOP: edgeHit = p.y <= mr.top + band && p.x >= winX && p.x < winX + winW; break;
     case E_LEFT: edgeHit = p.x <= mr.left + band && p.y >= winY && p.y < winY + winH; break;
@@ -28087,16 +28358,46 @@ static LRESULT CALLBACK DockProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         return TRUE;
     }
     case WM_APP_UPDEXIT: DestroyWindow(h); return 0;
-    case WM_APP_UPDDONE: TrayBalloon(L"MiniDock 已更新", L"已更新到 " APPVER L"，你的设置已保留。"); return 0;
+    case WM_APP_UPDDONE: TrayBalloon(L"MiniDock Lite 已更新", L"已更新到 " APPVER L"，你的设置已保留。"); return 0;
     case WM_APP_UPD:
         if (g_hset) InvalidateRect(g_hset, NULL, FALSE);
-        if (w && g_updNew) TrayBalloon(L"MiniDock 有新版本", g_updText);
+        if (w && g_updNew) TrayBalloon(L"MiniDock Lite 有新版本", g_updText);
         if (w) { g_updNotes[0] = 0; HeapCompact(GetProcessHeap(), 0); TrimMemSoon(); }   /* v2.9.5: the silent check is done: give the memory back */
         else if (!w && !g_dlBusy) UpdateWindowFlow();   /* checked by hand: show the window, the user decides */
         return 0;
     case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
     case WM_ERASEBKGND: return 1;
     case WM_PAINT: { PAINTSTRUCT ps; BeginPaint(h, &ps); EndPaint(h, &ps); return 0; }
+    case WM_MOUSEWHEEL: {   /* Slim media strip: wheel over it changes the system volume */
+        POINT mp;
+        mp.x = (short)LOWORD(l);
+        mp.y = (short)HIWORD(l);
+        ScreenToClient(h, &mp);
+        float u, v;
+        ToLogical((float)mp.x, (float)mp.y, &u, &v);
+        int wi = HitIndex(u, v) < 0 ? WidgetAt(u, v) : -1;
+        if (wi == W_MEDIA) {
+            int cur = CcVolGet();
+            if (cur >= 0) {
+                int nv = cur + ((short)HIWORD(w) > 0 ? 4 : -4);
+                if (nv < 0) nv = 0;
+                if (nv > 100) nv = 100;
+                if (nv != cur) { CcVolumeSet(nv); Kick(); }
+            }
+            return 0;
+        }
+        return 0;
+    }
+    case WM_LBUTTONDBLCLK: {   /* double-click the album cover: bring the playing app forward */
+        float u, v;
+        ToLogical((float)GET_X_LPARAM(l), (float)GET_Y_LPARAM(l), &u, &v);
+        int wi = HitIndex(u, v) < 0 ? WidgetAt(u, v) : -1;
+        if (wi == W_MEDIA && MdWidgetDoubleClick(u - g_wU[W_MEDIA], (float)g_wWid[W_MEDIA], g_slimTwoTier ? g_slimR2H : M.barH)) {
+            ClosePreview();
+            Kick();
+        }
+        return 0;
+    }
     case WM_MOUSEMOVE: {
         POINT physical;
         if (!GetCursorPos(&physical)) { physical.x = GET_X_LPARAM(l); physical.y = GET_Y_LPARAM(l); ClientToScreen(h, &physical); }
@@ -28125,7 +28426,7 @@ static LRESULT CALLBACK DockProc(HWND h, UINT m, WPARAM w, LPARAM l) {
           if (gh != g_gapHot) { g_gapHot = gh; Kick(); }
           if (gh) SetCursor(LoadCursor(NULL, IDC_SIZEWE)); }
         if (GetCapture() == h && g_widgetPress >= 0 && !sepDrag) {
-            if (g_widgetDrag < 0 && (abs(x - g_widgetDown.x) > 7 || abs(y - g_widgetDown.y) > 7)) { g_widgetDrag = g_widgetPress; g_widgetWasDragged = TRUE; }
+            if (!g_slimTwoTier && g_widgetDrag < 0 && (abs(x - g_widgetDown.x) > 7 || abs(y - g_widgetDown.y) > 7)) { g_widgetDrag = g_widgetPress; g_widgetWasDragged = TRUE; }
             if (g_widgetDrag >= 0) {
                 int target = WidgetAt(u, v);
                 if (target == W_GRP && g_widgetDrag != W_GRP) {   /* dropped on the group icon: it joins the group */
@@ -28287,7 +28588,7 @@ static LRESULT CALLBACK DockProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         } else if (pw >= 0 && !widgetDragged) {   /* a widget: click opens it; drag reorders it */
             float u, v;
             ToLogical((float)GET_X_LPARAM(l), (float)GET_Y_LPARAM(l), &u, &v);
-            if (WidgetAt(u, v) == pw) { ClosePreview(); if (pw == W_HUB) ShowWidgetHub(); else if (pw == W_MEDIA && MdWidgetClick(u - g_wU[W_MEDIA], (float)g_wWid[W_MEDIA])) Kick(); else ShowWidgetPopup(pw); }
+            if (WidgetAt(u, v) == pw) { ClosePreview(); if (pw == W_HUB) ShowWidgetHub(); else if (pw == W_MEDIA && MdWidgetClick(u - g_wU[W_MEDIA], (float)g_wWid[W_MEDIA], g_slimTwoTier ? g_slimR2H : M.barH)) Kick(); else ShowWidgetPopup(pw); }
         }
         return 0;
     }
@@ -28471,12 +28772,13 @@ static LRESULT CALLBACK DockProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                 BOOL ch = UpdateFrost();
                 if (ch) Kick();
                 if (BootQuiet() || !g_frostLast) SetTimer(h, T_FROST, 300, NULL);   /* the first backdrop comes as soon as the start-up settle time is over */
-                else SetTimer(h, T_FROST, (UINT)(cfg.frostHold < 1 ? 1 : cfg.frostHold > 10 ? 10 : cfg.frostHold) * 1000, NULL);
+                else SetTimer(h, T_FROST, 300, NULL);
             }
         }
         else if (w == T_HIDE) OnAutoHide();
         else if (w == T_HOVER) OnHoverTimer(h);
         else if (w == T_TWARM) { if (!EcoActive() && cfg.trayW) TrayListKick(); SetTimer(h,T_TWARM,10000,NULL); }   /* v4.1.5: 后台预热，界面线程不收集 */
+        else if (w == T_TRAYINIT) { KillTimer(h, T_TRAYINIT); g_lastTrayHide = cfg.trayHide; if (!cfg.trayHide) AddTray(); if (GetAutostart()) SetAutostart(TRUE); }   /* v4.1.6: off the first-frame path */
         else if (w == T_SOON) { KillTimer(h, T_SOON); g_soonPending = FALSE; if (!EcoActive()) ScanRunning(); }
         else if (w == T_ICONS) IconsTick();
         else if (w == T_SAVE) { KillTimer(h, T_SAVE); SaveNow(); }
@@ -28527,8 +28829,8 @@ static LRESULT CALLBACK DockProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_APP_BIN: SetTimer(h, T_BIN, 800, NULL); return 0;   /* the bin changed: wait for the burst to end */
     case WM_APP_ACT: {   /* automation steps that need the UI thread */
         if (w == 1) ToggleDesktopIcons();
-        else if (w == 2) { g_auKeep = !g_auKeep; SetThreadExecutionState(g_auKeep ? (ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED) : ES_CONTINUOUS); TrayBalloon(L"MiniDock", g_auKeep ? L"保持唤醒：已开启（屏幕和系统不会休眠）" : L"保持唤醒：已关闭"); }
-        else if (w == 3 && l) { TrayBalloon(L"MiniDock", (const WCHAR *)l); HeapFree(GetProcessHeap(), 0, (void *)l); }
+        else if (w == 2) { g_auKeep = !g_auKeep; SetThreadExecutionState(g_auKeep ? (ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED) : ES_CONTINUOUS); TrayBalloon(L"MiniDock Lite", g_auKeep ? L"保持唤醒：已开启（屏幕和系统不会休眠）" : L"保持唤醒：已关闭"); }
+        else if (w == 3 && l) { TrayBalloon(L"MiniDock Lite", (const WCHAR *)l); HeapFree(GetProcessHeap(), 0, (void *)l); }
         return 0;
     }
     case WM_APP_ACCT: {   /* the new account's process has started: bind it to its icon */
@@ -28561,6 +28863,13 @@ static LRESULT CALLBACK DockProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                exclusive: commit a normal minimize rather than switching to the legacy compress animation. */
         }
         if (!g_minUseSnap && g_anim) FlyRun((float)(cfg.animSpeed < 200 ? 200 : cfg.animSpeed > 1000 ? 1000 : cfg.animSpeed));
+        if (cfg.minStyle == 1) {
+            /* No ghost photo: the real window still leaves without a DWM transition (its native taskbar
+               animation would point at the wrong place), and the Dock icon bounce is the only motion. */
+            if (IsWindow(mw)) DisableTransitions(mw, TRUE);
+            if (g_minPreSnapValid && g_minPreSnapWnd == mw) { SnapFree(&g_minPreSnap); g_minPreSnapValid = FALSE; g_minPreSnapWnd = NULL; }
+            if (idx >= 0 && idx < nItems && cfg.bounce) { items[idx].bounce = GetTickCount() | 1; Kick(); }
+        }
         g_selfMin = mw; g_selfMinTick = GetTickCount();
         if (IsWindow(mw)) CommitMinimizeKeepPlacement(mw, g_minPlacementValid ? &g_minPlacement : NULL);
         g_minPlacementValid = FALSE;
@@ -28643,7 +28952,7 @@ static LRESULT CALLBACK DockProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         }
         return 0;
     case WM_APP_FAIL:
-        MessageBoxW(g_hset, L"无法识别这个拖入的项目（例如无法获取网址的网页应用快捷方式）。\n\n请改用右键 →“新建快捷方式”，输入应用路径或网址来添加。", L"MiniDock", MB_OK | MB_ICONINFORMATION);
+        MessageBoxW(g_hset, L"无法识别这个拖入的项目（例如无法获取网址的网页应用快捷方式）。\n\n请改用右键 →“新建快捷方式”，输入应用路径或网址来添加。", L"MiniDock Lite", MB_OK | MB_ICONINFORMATION);
         return 0;
     case WM_APP_AB:
         /* Only re-lay-out the window. Resetting g_abKey here made every ABN_POSCHANGED trigger another
@@ -28878,7 +29187,9 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show) {
     wc.hInstance = hi;
     wc.hCursor = LoadCursorW(NULL, IDC_ARROW);
     wc.hIcon = LoadIconW(hi, MAKEINTRESOURCEW(1));
+    wc.style = CS_DBLCLKS;   /* cover double-click / widget launchers need WM_LBUTTONDBLCLK */
     wc.lpfnWndProc = DockProc; wc.lpszClassName = CLS_DOCK; RegisterClassW(&wc);
+    wc.style = 0;
     wc.lpfnWndProc = SetProc; wc.lpszClassName = CLS_SET; wc.hbrBackground = NULL; RegisterClassW(&wc);
     wc.lpfnWndProc = InProc; wc.lpszClassName = CLS_IN; wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1); RegisterClassW(&wc);
     wc.hbrBackground = NULL;
@@ -28911,7 +29222,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show) {
     for (int i = 0; i < nItems; i++) items[i].cur = 0;
     UpdateGeometry();
 
-    g_hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, CLS_DOCK, L"MiniDock", WS_POPUP,
+    g_hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, CLS_DOCK, L"MiniDock Lite", WS_POPUP,
                              winX, winY, winW, winH, NULL, NULL, hi, NULL);
     HideTaskbarButton(g_hwnd);
     WTSRegisterSessionNotification(g_hwnd, NOTIFY_FOR_THIS_SESSION);
@@ -28926,14 +29237,15 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show) {
     }
     if (cfg.updChk) SetTimer(g_hwnd, T_UPD, 25000, NULL);   /* v2.9.5: a silent update check on every start (25 s after it, when the dock is settled) */
     if (!cfg.launchpad) { cfg.launchpad = 1; SysAdd(SYS_LAUNCH); SaveSettingsOnly(); }   /* first run of 1.4: put the launchpad on the dock (removable) */
-    AddTray();
-    if (GetAutostart()) SetAutostart(TRUE);
-    UpdateGeometry();
+    /* v4.1.6: boot path - AddTray / Run-key repair and the post-show geometry pass are deferred behind the
+       first frame. ApplySettings() already performs one full geometry pass. */
     ApplySettings();
     if (!cfg.sbOnly || !cfg.statusBar) DockShow();
-    UpdateGeometry();   /* register the app bar now that the window is visible (a hidden window is refused) */
+    if (cfg.reserve && cfg.mode == 0 && !(cfg.sbOnly && cfg.statusBar)) UpdateGeometry();   /* an AppBar can only be registered after the window is visible */
     RenderFrame();
     Kick();
+    g_booting = FALSE;
+    SetTimer(g_hwnd, T_TRAYINIT, 40, NULL);
     if (g_freshIni) { cfg.welcomed = 0; SaveSettingsOnly(); }
     if (cfg.welcomed == 0 || (cmd && strstr(cmd, "--welcome"))) ShowWelcome();
     g_icPos = 0;
@@ -28949,7 +29261,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show) {
         if (spi && cfg.memTrim) { ULONG mp = 2; spi(GetCurrentProcess(), 0 /* ProcessMemoryPriority */, &mp, sizeof mp); }
     }
     SetTimer(g_hwnd, T_FS, 250, NULL);   /* fullscreen / game watch: 4x per second is plenty */
-    if (!EcoActive()) SetTimer(g_hwnd, T_FROST, (UINT)(cfg.frostHold < 1 ? 1 : cfg.frostHold > 10 ? 10 : cfg.frostHold) * 1000, NULL);   /* user-adjustable backdrop refresh interval */
+    if (!EcoActive()) SetTimer(g_hwnd, T_FROST, 300, NULL);   /* Slim: fast live frosted backdrop */
     SetTimer(g_hwnd, T_SB, cfg.statusBar ? 250 : 1000, NULL);       /* poll the foreground IME state, including Shift conversion toggles */
     SetTimer(g_hwnd, T_TWARM, 1500, NULL);   /* v4.1.5: 启动 6 秒后（界面已经稳定）在后台把托盘清单备好，第一次点开就能看到全部图标 */
 
@@ -28973,91 +29285,3 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show) {
     if (mtx) CloseHandle(mtx);
     return 0;
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-

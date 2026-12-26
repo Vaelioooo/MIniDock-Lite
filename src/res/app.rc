@@ -3,18 +3,18 @@
 1 24 "app.manifest"
 300 RCDATA "trayhook.dll"
 1 VERSIONINFO
-FILEVERSION 4,1,0,0
-PRODUCTVERSION 4,1,0,0
+FILEVERSION 1,0,0,0
+PRODUCTVERSION 1,0,0,0
 BEGIN
  BLOCK "StringFileInfo"
  BEGIN
   BLOCK "080404B0"
   BEGIN
-   VALUE "FileDescription","MiniDock"
-   VALUE "ProductName","MiniDock"
-   VALUE "FileVersion","4.1.0.0"
-   VALUE "ProductVersion","4.1.0.0"
-   VALUE "LegalCopyright","Made by Wangcy"
+   VALUE "FileDescription","MiniDock Lite"
+   VALUE "ProductName","MiniDock Lite"
+   VALUE "FileVersion","1.0.0.0"
+   VALUE "ProductVersion","1.0.0.0"
+   VALUE "LegalCopyright","Based on MiniDock by Wangcy (MIT License)"
   END
  END
  BLOCK "VarFileInfo"
@@ -22,5 +22,4 @@ BEGIN
   VALUE "Translation",0x804,1200
  END
 END
-
 

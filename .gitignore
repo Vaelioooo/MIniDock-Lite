@@ -1,0 +1,13 @@
+# build output
+/dist/
+/src/*.exe
+/src/*.dll
+/src/*.o
+/src/*.log
+
+# local screenshots / test artifacts
+/*.png
+/*.log
+/*.ps1
+/*.py
+/*.bat

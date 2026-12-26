@@ -2,7 +2,7 @@
 setlocal EnableExtensions
 cd /d "%~dp0"
 
-rem MiniDock 4.1.0 x64 source build
+rem MiniDock Lite 1.0.0 x64 source build
 rem Preferred toolchain: ..\_toolchain\mingw64; PATH fallback is supported.
 set "TC=%~dp0..\_toolchain\mingw64"
 if exist "%TC%\bin\gcc.exe" set "PATH=%TC%\bin;%PATH%"
@@ -23,14 +23,14 @@ echo [1/2] compiling Windows resources...
 windres -O coff -Ires res\app.rc -o build_res.o
 if errorlevel 1 goto fail
 
-echo [2/2] compiling and linking MiniDock 4.1.0 x64...
+echo [2/2] compiling and linking MiniDock Lite 1.0.0 x64...
 gcc -O3 -fms-extensions -fno-ident ^
     -fmerge-all-constants -fno-math-errno ^
     -mwindows -s -static-libgcc ^
     -Wl,--gc-sections,--strip-all,--file-alignment=512,--disable-reloc-section,--no-insert-timestamp ^
     -Wl,--major-os-version=6,--minor-os-version=1 ^
     -Wl,--major-subsystem-version=6,--minor-subsystem-version=1 ^
-    -o MiniDock.exe minidock.c modules\battery_health\battery_health.c modules\temperature\temperature.c build_res.o ^
+    -o MiniDockLite.exe minidock.c modules\battery_health\battery_health.c modules\temperature\temperature.c build_res.o ^
     -lgdiplus -lole32 -loleaut32 -lshell32 -lshlwapi -luser32 -lgdi32 ^
     -lcomctl32 -lcomdlg32 -lsetupapi -luuid -lwbemuuid -lurlmon -lversion -ldwmapi -ladvapi32 ^
     -lpsapi -luxtheme -liphlpapi -limm32 -lwtsapi32 -lpowrprof -lmsimg32 ^
@@ -39,12 +39,12 @@ if errorlevel 1 goto fail
 
 del /q build_res.o >nul 2>nul
 echo.
-echo [OK] MiniDock.exe created in this source folder.
-for %%I in (MiniDock.exe) do echo [INFO] EXE size: %%~zI bytes
+echo [OK] MiniDockLite.exe created in this source folder.
+for %%I in (MiniDockLite.exe) do echo [INFO] EXE size: %%~zI bytes
 exit /b 0
 
 :fail
 del /q build_res.o >nul 2>nul
-if exist MiniDock.exe del /q MiniDock.exe >nul 2>nul
+if exist MiniDockLite.exe del /q MiniDockLite.exe >nul 2>nul
 echo [ERROR] Build failed. Review the compiler output above.
 exit /b 1

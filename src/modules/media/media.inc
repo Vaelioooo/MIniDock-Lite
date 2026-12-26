@@ -221,29 +221,49 @@ static void MdDrawCover(GpGraphics *g, float x, float y, float s, float r) {   /
 static BOOL MdHasCover(void) { BOOL r = FALSE; if (g_mdCsInit) { EnterCriticalSection(&g_mdCs); r = g_md.cover != NULL; LeaveCriticalSection(&g_mdCs); } return r; }
 
 /* ---- the app that plays: bring its window forward (or start it) ---- */
-typedef struct { WCHAR stem[80]; HWND best; } MdWinQ;
+typedef struct { WCHAR stem[80]; WCHAR aumid[160]; HWND best; } MdWinQ;
 static BOOL CALLBACK MdWinProc(HWND h, LPARAM lp) {
     MdWinQ *q = (MdWinQ *)lp;
     if (!IsWindowVisible(h) || GetWindow(h, GW_OWNER) || GetWindowTextLengthW(h) == 0) return TRUE;
     if (GetWindowLongW(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) return TRUE;
+    if (q->aumid[0]) { WCHAR wa[200]; WinAumid(h, wa, 200); if (wa[0] && !StrCmpIW(wa, q->aumid)) { q->best = h; return FALSE; } }
     WCHAR exe[MAX_PATH];
     if (!ExeOfWindow(h, exe)) return TRUE;
     WCHAR *fn = PathFindFileNameW(exe);
     if (!StrCmpNIW(fn, q->stem, lstrlenW(q->stem))) { q->best = h; return FALSE; }
     return TRUE;
 }
+static DWORD WINAPI MdFrontThread(LPVOID pv) {
+    HWND w = (HWND)pv;
+    Sleep(80);
+    HardFront(w);
+    return 0;
+}
 static void MdOpenSource(const WCHAR *aumid) {
     if (!aumid || !aumid[0]) return;
     MdWinQ q; ZeroMemory(&q, sizeof q);
+    lstrcpynW(q.aumid, aumid, 160);
     if (!wcschr(aumid, L'!')) { lstrcpynW(q.stem, aumid, 80); WCHAR *d = StrRChrW(q.stem, NULL, L'.'); if (d && !StrCmpIW(d, L".exe")) *d = 0; }
     else {   /* a packaged app: its window belongs to ApplicationFrameHost or to the app's own exe named like the app */
         const WCHAR *a = wcschr(aumid, L'!') + 1; const WCHAR *d = StrRChrW(a, NULL, L'.'); lstrcpynW(q.stem, d ? d + 1 : a, 80);
     }
     if (q.stem[0]) EnumWindows(MdWinProc, (LPARAM)&q);
-    if (q.best) { if (IsIconic(q.best)) ShowWindow(q.best, SW_RESTORE); SetForegroundWindow(q.best); return; }
+    if (!q.best) {   /* "Tencent.QQMusic" style ids: retry with the part after the last dot */
+        WCHAR tail[80]; lstrcpynW(tail, q.stem, 80);
+        WCHAR *d = StrRChrW(tail, NULL, L'.');
+        if (d && d[1]) { lstrcpynW(q.stem, d + 1, 80); q.best = NULL; EnumWindows(MdWinProc, (LPARAM)&q); }
+    }
+    if (q.best) {
+        if (IsIconic(q.best)) ShowWindowAsync(q.best, SW_RESTORE);
+        ShowWindowAsync(q.best, SW_SHOW);
+        HANDLE th = CreateThread(NULL, 0, MdFrontThread, q.best, 0, NULL);
+        if (th) CloseHandle(th); else HardFront(q.best);
+        return;
+    }
     WCHAR cmd[260];
-    if (wcschr(aumid, L'!')) { wsprintfW(cmd, L"shell:AppsFolder\\%s", aumid); ShellExecuteW(NULL, L"open", cmd, NULL, NULL, SW_SHOWNORMAL); }
-    else ShellExecuteW(NULL, L"open", aumid, NULL, NULL, SW_SHOWNORMAL);
+    wsprintfW(cmd, L"shell:AppsFolder\\%s", aumid);
+    if ((INT_PTR)ShellExecuteW(NULL, L"open", cmd, NULL, NULL, SW_SHOWNORMAL) <= 32 && !wcschr(aumid, L'!'))
+        ShellExecuteW(NULL, L"open", aumid, NULL, NULL, SW_SHOWNORMAL);
 }
 static void MdAppName(const WCHAR *aumid, WCHAR *out, int cch) {
     out[0] = 0;
@@ -299,35 +319,68 @@ static void MdIcoRepeat(GpGraphics *g, float cx, float cy, float s, ARGB c, int 
 }
 
 /* ---- dock widget / status bar item ---- */
-static void MdWideLayout(float w, float *coverEnd, float *bw) { *coverEnd = w * 0.30f; *bw = (w - *coverEnd - w * 0.02f) / 3.f; }
 static void DrawMediaWidget(GpGraphics *g, float x, float y, float w, float h) {
     MdEnsure();
     MdInfo m; BOOL have = MdSnap(&m);
-    ARGB c = WFg(g_dark ? ARGBC(235, 245, 245, 250) : ARGBC(232, 30, 32, 40)), ac = UiAccent();
-    float cs = (h < w ? h : w) * 0.74f;
-    if (!cfg.mdWide) {
-        float cx = x + w / 2, cy = y + h / 2;
-        if (have && MdHasCover()) MdDrawCover(g, cx - cs / 2, cy - cs / 2, cs, cs * 0.24f);
-        else MIcoMedia(g, cx, cy, (h < w ? h : w) * 0.66f, have && m.status == 4 ? ac : c);
-        return;
+    ARGB c = WFg(SlimInkDark() ? ARGBC(232, 30, 32, 40) : ARGBC(235, 245, 245, 250)), ac = UiAccent();
+    BOOL playing = have && m.status == 4;
+    WCHAR line[320];
+    if (have && m.title[0]) {
+        if (m.artist[0]) wsprintfW(line, L"%s  -  %s", m.title, m.artist);
+        else lstrcpynW(line, m.title, 320);
+    } else lstrcpynW(line, L"未在播放", 320);
+    /* Slim's slim media strip: note + one line of metadata + prev / play-pause / next. */
+    float pad = h * 0.26f;
+    if (pad < (float)Sc(8)) pad = (float)Sc(8);
+    float tx;
+    if (have && MdHasCover()) {
+        float cs = h * 0.72f;
+        MdDrawCover(g, x + pad, y + (h - cs) * 0.5f, cs, cs * 0.22f);
+        tx = x + pad + cs + (float)Sc(8);
+    } else {
+        float ns = h * 0.42f;
+        MIcoMedia(g, x + pad + ns * 0.52f, y + h * 0.5f, ns, have ? (playing ? ac : WithA(c, 0.80f)) : WithA(c, 0.55f));
+        tx = x + pad + ns * 1.10f + (float)Sc(6);
     }
-    float ce, bw; MdWideLayout(w, &ce, &bw);
-    float cx0 = x + ce / 2 + h * 0.10f, cy = y + h / 2, cs2 = h * 0.68f < ce ? h * 0.68f : ce * 0.82f;   /* inset from the edge */
-    if (have && MdHasCover()) MdDrawCover(g, cx0 - cs2 / 2, cy - cs2 / 2, cs2, cs2 * 0.24f);
-    else MIcoMedia(g, cx0, cy, cs2 * 0.9f, have && m.status == 4 ? ac : c);
-    float gs = h * 0.32f; if (gs > bw * 0.7f) gs = bw * 0.7f;
-    ARGB cc = have ? c : WithA(c, 0.45f);
-    MdGlyph(g, 3, x + ce + bw * 0.5f, cy, gs, cc);
-    MdGlyph(g, m.status == 4 ? 1 : 0, x + ce + bw * 1.5f, cy, gs * 1.12f, cc);
-    MdGlyph(g, 2, x + ce + bw * 2.5f, cy, gs, cc);
+    float btn = h * 0.78f, btnsW = btn * 3.f;
+    float bx0 = x + w - pad - btnsW, cy = y + h * 0.5f;
+    for (int k = 0; k < 3; k++) {
+        int kind = k == 0 ? 3 : k == 1 ? (playing ? 1 : 0) : 2;
+        ARGB bc = k == 1 ? (have ? (playing ? ac : WithA(c, 0.92f)) : WithA(c, 0.38f))
+                         : (have ? WithA(c, 0.86f) : WithA(c, 0.38f));
+        MdGlyph(g, kind, bx0 + btn * (k + 0.5f), cy, h * 0.30f, bc);
+    }
+    float tw = bx0 - (float)Sc(6) - tx;
+    if (tw > 4) DrawTextBox(g, line, g_font, tx, y + (float)Sc(1), tw, h, have ? c : WithA(c, 0.62f), TRUE);
 }
-/* returns TRUE when the click was a transport button (so no pop-up) */
-static BOOL MdWidgetClick(float lx, float w) {
-    if (!cfg.mdWide || w <= 0) return FALSE;
-    float ce, bw; MdWideLayout(w, &ce, &bw);
-    if (lx < ce) return FALSE;
-    int k = (int)((lx - ce) / bw); if (k < 0) k = 0; if (k > 2) k = 2;
-    MdCmd(k == 0 ? MDC_PREV : k == 1 ? MDC_TOGGLE : MDC_NEXT, 0);
+/* The album cover is a launcher for the app that is playing: single click there is a no-op and a
+   double-click brings that player forward (see WM_LBUTTONDBLCLK in DockProc). The text area toggles
+   play/pause; the three right-hand glyphs are prev / play-pause / next. Right-click still opens the
+   widget menu. */
+static BOOL MdCoverAt(float lx, float h) {
+    float pad = h * 0.26f;
+    if (pad < (float)Sc(8)) pad = (float)Sc(8);
+    float cs = h * 0.72f;
+    return MdHasCover() && lx >= pad - 2.f && lx <= pad + cs + 2.f;
+}
+static BOOL MdWidgetDoubleClick(float lx, float w, float h) {
+    (void)w;
+    if (!MdCoverAt(lx, h)) return FALSE;
+    MdInfo m;
+    if (MdSnap(&m) && m.app[0]) { MdOpenSource(m.app); return TRUE; }
+    return FALSE;
+}
+static BOOL MdWidgetClick(float lx, float w, float h) {
+    (void)w;
+    float pad = h * 0.26f;
+    float btn = h * 0.78f, bx0 = w - pad - btn * 3.f;
+    if (MdCoverAt(lx, h)) return TRUE;   /* cover: hover hint only; double-click opens the player */
+    if (lx >= bx0 && lx < bx0 + btn * 3.f) {
+        int k = (int)((lx - bx0) / btn);
+        if (k < 0) k = 0;
+        if (k > 2) k = 2;
+        MdCmd(k == 0 ? MDC_PREV : (k == 2 ? MDC_NEXT : MDC_TOGGLE), 0);
+    } else MdCmd(MDC_TOGGLE, 0);
     return TRUE;
 }
 
