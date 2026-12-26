@@ -21426,9 +21426,25 @@ static void LpDraw(LpCtx *c, HWND h) {
     ARGB tc = AppearanceDark(cfg.lpAppearance) ? ARGBC(255, 240, 240, 245) : ARGBC(255, 28, 28, 34);
     ARGB sub = AppearanceDark(cfg.lpAppearance) ? ARGBC(150, 210, 212, 222) : ARGBC(160, 70, 74, 88);
     float sx = (float)c->rcSearch.left, sy = (float)c->rcSearch.top, sw = (float)(c->rcSearch.right - c->rcSearch.left), sh = (float)(c->rcSearch.bottom - c->rcSearch.top);
-    FillRR(g, AppearanceDark(cfg.lpAppearance) ? ARGBC(70, 255, 255, 255) : ARGBC(150, 255, 255, 255), sx, sy, sw, sh, sh / 2);
-    StrokeRR(g, AppearanceDark(cfg.lpAppearance) ? ARGBC(60, 255, 255, 255) : ARGBC(40, 0, 0, 0), 1, sx, sy, sw, sh, sh / 2);
-    DrawCentered(g, c->q[0] ? c->q : L"搜索应用…（直接输入文字）", g_font, sx + Sc(16), sy, sw - Sc(32), sh, c->q[0] ? tc : sub);
+    BOOL lpDark = AppearanceDark(cfg.lpAppearance);
+    {   /* One calm toolbar: airy glass search field, quiet outlined icon buttons,
+           and a single accent-coloured + as the only primary action. */
+        ARGB sf = lpDark ? ARGBC(78, 18, 28, 36) : ARGBC(215, 255, 255, 255);
+        ARGB sb = lpDark ? ARGBC(82, 255, 255, 255) : ARGBC(190, 255, 255, 255);
+        ARGB ic = lpDark ? ARGBC(205, 225, 236, 242) : ARGBC(205, 47, 71, 86);
+        FillRR(g, lpDark ? ARGBC(22, 0, 0, 0) : ARGBC(18, 26, 55, 68), sx, sy + Sc(2), sw, sh, sh / 2);
+        FillRR(g, sf, sx, sy, sw, sh, sh / 2);
+        StrokeRR(g, sb, 1.f, sx + .5f, sy + .5f, sw - 1.f, sh - 1.f, sh / 2);
+        float cy = sy + sh / 2.f;
+        GpPen *sp = MiPen(ic, Sc(1.9f));
+        if (sp) {
+            GdipDrawEllipse(g, sp, sx + Sc(18), cy - Sc(6), Sc(12), Sc(12));
+            GdipDrawLine(g, sp, sx + Sc(28.5f), cy + Sc(3.5f), sx + Sc(33), cy + Sc(8));
+            GdipDeletePen(sp);
+        }
+        ARGB ph = lpDark ? ARGBC(160, 190, 204, 216) : ARGBC(185, 72, 92, 105);
+        DrawTextBox(g, c->q[0] ? c->q : L"搜索应用…", g_font, sx + Sc(42), sy, sw - Sc(64), sh, c->q[0] ? tc : ph, TRUE);
+    }
     if (cfg.lpTabs) {   /* category tabs: 全部 + custom tags, plus a "+" to add more */
         BOOL hideAll = cfg.lpHideAll != 0 && c->ntag > 0;
         if (hideAll && c->cat == 0) LpSwitchTab(c, 1);   /* the "all" tab is hidden: start on the first tab */
@@ -21505,19 +21521,31 @@ static void LpDraw(LpCtx *c, HWND h) {
         if (c->cat) LpSwitchTab(c, 0);
     }
     /* "+" button: add apps / files / links, new folder */
-    float ax = (float)c->rcSort.left, ay = (float)c->rcSort.top;   /* A–Z sort button, mirrors the + button */
-    FillRR(g, c->hover == -3 ? (AppearanceDark(cfg.lpAppearance) ? ARGBC(90, 255, 255, 255) : ARGBC(80, 0, 0, 0)) : (AppearanceDark(cfg.lpAppearance) ? ARGBC(60, 255, 255, 255) : ARGBC(40, 0, 0, 0)), ax, ay, sh, sh, sh / 2);
+    float ax = (float)c->rcSort.left, ay = (float)c->rcSort.top;
+    /* Tool buttons are translucent glass chips with a hairline rim, not heavy grey circles. */
+    BOOL hovSort = c->hover == -3;
+    FillRR(g, lpDark ? ARGBC(hovSort ? 68 : 32, 255, 255, 255) : ARGBC(hovSort ? 160 : 102, 255, 255, 255), ax, ay, sh, sh, Sc(12));
+    StrokeRR(g, lpDark ? ARGBC(86, 255, 255, 255) : ARGBC(175, 255, 255, 255), 1.f, ax + .5f, ay + .5f, sh - 1.f, sh - 1.f, Sc(12));
     DrawCentered(g, L"A–Z", g_fontBold, ax, ay, sh, sh, tc);
     { float mx = (float)c->rcBatch.left, my = (float)c->rcBatch.top;
       float mw = (float)(c->rcBatch.right - c->rcBatch.left), mh = (float)(c->rcBatch.bottom - c->rcBatch.top);
-      FillRR(g, c->batchEdit ? CcAccent() : (AppearanceDark(cfg.lpAppearance) ? ARGBC(60,255,255,255) : ARGBC(40,0,0,0)), mx, my, mw, mh, mh / 2);
+      if (!c->batchEdit) {
+          FillRR(g, lpDark ? ARGBC(32, 255, 255, 255) : ARGBC(86, 255, 255, 255), mx, my, mw, mh, Sc(12));
+          StrokeRR(g, lpDark ? ARGBC(86, 255, 255, 255) : ARGBC(155, 255, 255, 255), 1.f, mx + .5f, my + .5f, mw - 1.f, mh - 1.f, Sc(12));
+      } else FillRR(g, CcAccent(), mx, my, mw, mh, Sc(12));
       DrawCentered(g, c->batchEdit ? L"完成" : L"批量编辑", g_fontBold, mx, my, mw, mh,
                    c->batchEdit ? ARGBC(255,255,255,255) : tc);
     }
 
     float bx = (float)c->rcPlus.left, by = (float)c->rcPlus.top;
-    FillRR(g, c->hover == -2 ? (AppearanceDark(cfg.lpAppearance) ? ARGBC(90, 255, 255, 255) : ARGBC(80, 0, 0, 0)) : (AppearanceDark(cfg.lpAppearance) ? ARGBC(60, 255, 255, 255) : ARGBC(40, 0, 0, 0)), bx, by, sh, sh, sh / 2);
-    DrawCentered(g, L"＋", g_fontBold, bx, by, sh, sh, tc);
+    {   /* A single warm accent is enough to make "add" obvious without competing with the grid. */
+        BOOL hovPlus = c->hover == -2;
+        ARGB ac = CcAccent();
+        ARGB halo = hovPlus ? ARGBC(54, 16, 134, 124) : ARGBC(30, 16, 134, 124);
+        FillRR(g, halo, bx - Sc(4), by - Sc(3), sh + Sc(8), sh + Sc(8), sh / 2 + Sc(4));
+        FillRR(g, hovPlus ? ARGBC(255, 24, 150, 137) : ac, bx, by, sh, sh, sh / 2);
+        DrawCentered(g, L"＋", g_fontBold, bx, by, sh, sh, ARGBC(255, 255, 255, 255));
+    }
     if (LpStripOn(c)) LpDrawStrip(c, g, tc, sub);
     int pages = LpPages(c), cnt = LpCount(c);
     if (c->noPages) {
@@ -28928,8 +28956,6 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show) {
     if (mtx) CloseHandle(mtx);
     return 0;
 }
-
-
 
 
 
