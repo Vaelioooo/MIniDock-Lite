@@ -86,7 +86,7 @@ static void DcFontsFree(void) { for (int i = 0; i < g_dcNF; i++) if (g_dcF[i]) G
 static void DcLoad(void) {
     if (g_dcLoaded) return;
     g_dcLoaded = TRUE;
-    g_dcOn = GetPrivateProfileIntW(L"DeskCards", L"On", 0, g_ini) ? 1 : 0;
+    g_dcOn = 0;   /* MiniDock Slim: desktop cards are removed, ignore imported upstream setting */
     g_dcMat = GetPrivateProfileIntW(L"DeskCards", L"Mat", 0, g_ini) ? 1 : 0;
     g_dcBlur = GetPrivateProfileIntW(L"DeskCards", L"Blur", 90, g_ini);
     g_dcOp = GetPrivateProfileIntW(L"DeskCards", L"Op", 88, g_ini);

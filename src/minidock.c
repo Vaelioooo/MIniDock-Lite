@@ -1045,6 +1045,31 @@ static void UpdateTheme(void) {
 }
 
 /* ---------------- config ---------------- */
+/* MiniDock Slim: hard-disable removed modules even when importing a full upstream profile.
+   This is intentionally non-destructive: the original profile is not rewritten as slim. */
+static BOOL g_slimPinMigrate;
+static void SlimSanitizeConfig(void) {
+    /* On the first run with a full profile, keep the running-app scan alive just long
+       enough to discover the apps already on screen. ScanRunning() then turns those
+       temporary entries into regular pins, saves them, and turns temporary icons off. */
+    g_slimPinMigrate = cfg.showRunning != 0;
+    cfg.statusBar = 0; cfg.launchpad = 0; cfg.lpDock = 0;
+    cfg.reflect = 0; cfg.dockSplit = 0; cfg.shelf = 0; cfg.grpFloat = 0;
+    cfg.clock = 0; cfg.notes = 0; cfg.badge = 0;
+    cfg.powerW = 0; cfg.battW = 0; cfg.trayW = 0; cfg.imeW = 0; cfg.privW = 0;
+    cfg.netW = 0; cfg.resMon = 0; cfg.ctrlCenter = 0; cfg.mediaW = 0; cfg.wxW = 0;
+    cfg.notifyW = 0; cfg.focusW = 0; cfg.ttW = 0; cfg.hicW = 0; cfg.calCd = 0;
+    /* Slim's dock is the desktop's persistent taskbar: always visible, reserving its
+       strip, and replacing the native taskbar. Running-but-unpinned apps are not
+       injected as temporary icons; the apps the user keeps are real pins. */
+    cfg.mode = 0; cfg.reserve = 1; cfg.maxNoDock = 0; cfg.wOnly = 0;
+    if (!g_slimPinMigrate) cfg.showRunning = 0;
+    cfg.tempSep = 0;
+    cfg.taskHide = 2; cfg.taskTop = 0; cfg.taskPeek = 0; cfg.tbOn = 0;
+    cfg.pinMenu = 0; cfg.mnNotes = 0; cfg.updChk = 0; cfg.updPre = 0;
+    cfg.mnAdd = 0; cfg.cmWg = 0; cfg.cmDc = 0; cfg.cmSb = 0;
+    cfg.cmSep = 0; cfg.cmBar = 0;
+}
 static void LoadConfig(void) {
     DefaultCfg();
     if ((int)GetPrivateProfileIntW(L"Settings", L"BgMode", -1, g_ini) < 0) cfg.bgMode = GetPrivateProfileIntW(L"Settings", L"Frost", 1, g_ini) ? 2 : 0;
@@ -1103,6 +1128,7 @@ static void LoadConfig(void) {
     if (cfg.dockOffset > 100) cfg.dockOffset = 100;
     if (cfg.mode < 0 || cfg.mode > 2) cfg.mode = 0;
     cfg.trayFg = 1;   /* v2.9.3: the old tray switches are gone; their behaviour is fixed */
+    SlimSanitizeConfig();
     UpdateTheme();
 }
 
@@ -2672,6 +2698,21 @@ static BOOL IniSecGet(const IniSec *s, const WCHAR *key, WCHAR *out, int cch) {
         if (!StrCmpNIW(p, key, kl) && p[kl] == L'=') { lstrcpynW(out, p + kl + 1, cch); return TRUE; }
     return FALSE;
 }
+/* MiniDock Slim: one divider, never a movable split bar. Older profiles may contain
+   several running-app/temp dividers; collapse them without touching pinned items. */
+static void SlimSanitizeItems(void) {
+    int seen = 0, w = 0;
+    for (int i = 0; i < nItems; i++) {
+        if (items[i].type == T_SEP) {
+            if (items[i].temp || seen) continue;
+            seen = 1;
+            items[i].appmode = 0;
+        }
+        if (w != i) items[w] = items[i];
+        w++;
+    }
+    nItems = w;
+}
 static void LoadItems(void) {
     BOOL newSess = NewSession();
     int cnt = (int)GetPrivateProfileIntW(L"Items", L"Count", 0, g_ini);
@@ -2701,6 +2742,7 @@ static void LoadItems(void) {
         InsertItemStruct(-1, &it, FALSE);
     }
     IniSecFree(&secI); IniSecFree(&secG);
+    SlimSanitizeItems();
     gMoved = FALSE;
     AcctCount();
 }
@@ -4211,6 +4253,53 @@ static BOOL SyncWin(ScanCtx *c) {
     return ch;
 }
 
+/* Slim first-run migration: the upstream profile usually relies on ShowRunning for its
+   everyday apps, leaving the persistent [Items] area with only system shortcuts. Promote
+   the apps seen in that first real scan into ordinary pins, then stop generating temps. */
+static void SlimPromoteRunningPins(void) {
+    if (!g_slimPinMigrate) return;
+    /* The everyday apps observed on this machine. Use real, persistent [Items] pins so
+       they stay after their window closes. If none of these exist (a fresh PC), fall
+       back to promoting the apps already visible in the first running-app scan. */
+    static const WCHAR *seeds[][2] = {
+        { L"F:\\DEEPSEEK\\DeepSeek Harness.exe", L"DeepSeek Harness" },
+        { L"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", L"Microsoft Edge" },
+        { L"C:\\Program Files\\Microsoft Office\\root\\Office16\\EXCEL.EXE", L"Excel" },
+        { L"F:\\QQMusic\\QQMusic.exe", L"QQ音乐" },
+        { L"F:\\Program Files\\bilibili\\哔哩哔哩.exe", L"哔哩哔哩" },
+    };
+    int added = 0;
+    for (int k = 0; k < (int)(sizeof(seeds) / sizeof(seeds[0])); k++) {
+        if (GetFileAttributesW(seeds[k][0]) == INVALID_FILE_ATTRIBUTES) continue;
+        BOOL have = FALSE;
+        for (int i = 0; i < nItems; i++)
+            if (items[i].type == T_FILE && !items[i].temp && !lstrcmpiW(items[i].target, seeds[k][0])) have = TRUE;
+        if (have) continue;
+        Item it;
+        FillItem(&it, T_FILE, 0, seeds[k][1], seeds[k][0], NULL);
+        it.temp = FALSE;
+        if (InsertItemStruct(PinnedCount(), &it, FALSE) >= 0) added++;
+    }
+    int promoted = 0;
+    if (!added) {
+        for (int i = 0; i < nItems && promoted < 12; i++) {
+            if (!items[i].temp || items[i].type != T_FILE) continue;
+            items[i].temp = FALSE;
+            items[i].appmode = 0;
+            items[i].running = TRUE;
+            promoted++;
+        }
+    }
+    /* Any other temporary entries (e.g. Task Manager opened during setup) are dropped. */
+    for (int i = nItems - 1; i >= 0; i--)
+        if (items[i].temp && items[i].type == T_FILE && !items[i].running) RemoveItem(i);
+    for (int i = nItems - 1; i >= 0; i--)
+        if (items[i].temp && items[i].type == T_FILE) RemoveItem(i);
+    g_slimPinMigrate = FALSE;
+    cfg.showRunning = 0;
+    ScheduleSave();
+}
+
 static void ScanRunning(void) {
     ScanCtx c;
     ZeroMemory(&c, sizeof c);
@@ -4229,6 +4318,7 @@ static void ScanRunning(void) {
         }
     }
     if (SyncTemp(&c)) ch = TRUE;
+    SlimPromoteRunningPins();
     if (SyncWin(&c)) ch = TRUE;
     for (int i = 0; i < nItems; i++) if (items[i].temp && !items[i].running) { items[i].running = TRUE; ch = TRUE; }
     for (int i = 0; i < nItems; i++)
@@ -6530,7 +6620,10 @@ static void DrawWBar(GpGraphics *G_, float bx, float by, float bw, float bh, flo
     DrawBar(G_, bx, by, bw, bh, rad, tx, ty);
     cfg.opacity = keep;
 }
+static double SlimProfNow(void) { LARGE_INTEGER q, f; QueryPerformanceCounter(&q); QueryPerformanceFrequency(&f); return (double)q.QuadPart / (double)f.QuadPart; }
 static BOOL RenderFrame(void) {
+    double _prof0 = SlimProfNow();
+    double _profBar = 0.0, _profIcons = 0.0;
     if (!g_hwnd || !g_g) return FALSE;
     DWORD nowMs = GetTickCount();
     double nowF = FrameNowMs();   /* GetTickCount steps in ~16 ms: too coarse to time 120 Hz+ frames */
@@ -6680,6 +6773,7 @@ static BOOL RenderFrame(void) {
         else { float u = wAncL - ancGap; for (int k = g_wn - 1; k >= 0; k--) { u -= g_wWid[g_wk[k]]; g_wU[g_wk[k]] = u; u -= gapW; } }
     }
 
+    double _prof1 = SlimProfNow();
     GdipGraphicsClear(G_, 0);
     if (hda < 0.995f) {
         GdipResetWorldTransform(G_);
@@ -6695,6 +6789,7 @@ static BOOL RenderFrame(void) {
         if (noHint) { /* nothing to draw for the dock part */ }
         else if (cfg.shelf) { if (!cfg.shelfFront) DrawShelf(G_, bx, by, bw, bh); }   /* the plate is replaced by the slab; icons stand in front of it */
         else {
+            double _profBar0 = SlimProfNow();
             int nb = 0; for (int i = 0; i < n; i++) if (IsBrk(&items[i])) nb++;
             if (nb == 0 || !cfg.dockSplit) DrawBar(G_, bx, by, bw, bh, rad, tx, ty);
             else {   /* split dock: one plate for every run of icons between two breaks */
@@ -6707,6 +6802,7 @@ static BOOL RenderFrame(void) {
                     }
                 }
             }
+            _profBar = SlimProfNow() - _profBar0;
         }
         if (n == 0 && !noHint) DrawCentered(G_, L"将应用 / 文件夹 / 网址拖到这里", g_font, bx, by, bw, bh, g_dark ? ARGBC(190, 255, 255, 255) : ARGBC(190, 40, 40, 40));
 
@@ -6824,6 +6920,10 @@ static BOOL RenderFrame(void) {
             GdipSetImageAttributesColorMatrix(g_attrRefl2, 1, TRUE, c2, NULL, 0);
         }
         ARGB plateC = cfg.plateMode ? PlateArgb() : 0;
+        double _profIcons0 = SlimProfNow();
+        /* Animated hover scales every icon each frame. High-quality bilinear is visually
+           close to bicubic at these small scales and much cheaper in the GDI+ software path. */
+        GdipSetInterpolationMode(G_, 6);
         BOOL bAct = FALSE;
         for (int i = 0; i < n; i++) {
             Item *it = &items[i];
@@ -6877,6 +6977,8 @@ static BOOL RenderFrame(void) {
                 FillRR(G_, dc, dx, dy, dw, dh, rr);
             }
         }
+        _profIcons = SlimProfNow() - _profIcons0;
+        GdipSetInterpolationMode(G_, 7);
         if (bAct) anim = TRUE;
 
         if (pendOn) DrawBubbleAt(G_, pendTip, pendR[0], pendR[1], pendR[2], pendR[3]);
@@ -6928,6 +7030,7 @@ static BOOL RenderFrame(void) {
     g_barScr.nw = g_wn;
     for (int k = 0; k < g_wn && k < 2; k++) g_barScr.w[k] = g_wScr[g_wk[k]];
 
+    double _prof2 = SlimProfNow();
     POINT pt = { winX, winY }, src = { 0, 0 };
     SIZE sz = { winW, winH };
     BLENDFUNCTION bf = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
@@ -6956,12 +7059,15 @@ static BOOL RenderFrame(void) {
         }
         g_nmir = activeMirrors;
     } else if (g_nmir) MirDestroyAll();
+    double _prof3 = SlimProfNow();
     UpdateBackdrop();
     if (gFsTgt && gFsOff > 0.995f && !gFsHidden) {   /* fully slid out: take the window off screen without a blink */
         gFsHidden = TRUE;
         ShowWindow(g_hwnd, SW_HIDE);
         UpdateBackdrop();
     }
+    double _prof4 = SlimProfNow();
+    { static int _n; static double _s0,_s1,_s2,_s3,_s4,_s5,_s6; _s0+=_prof1-_prof0; _s1+=_prof2-_prof1; _s2+=_prof3-_prof2; _s3+=_prof4-_prof3; _s4+=_prof4-_prof0; _s5+=_profBar; _s6+=_profIcons; if(++_n>=30){ FILE *_f=fopen("C:\\Users\\Vaelioooo\\AppData\\Local\\Temp\\minidock-prof.txt","a"); if(_f){ fprintf(_f,"n=%d avg total %.3f ms | prep %.3f draw %.3f ulw %.3f rest %.3f | bar %.3f icons %.3f | glass hit %lu miss %lu\n",_n,_s4*1000/_n,_s0*1000/_n,_s1*1000/_n,_s2*1000/_n,_s3*1000/_n,_s5*1000/_n,_s6*1000/_n,g_cgHits,g_cgMiss); fclose(_f); } _n=0;_s0=_s1=_s2=_s3=_s4=_s5=_s6=0; } }
     return anim;
 }
 
@@ -22667,7 +22773,7 @@ static void ToggleHide(void) {
 /* The six "global" entries at the bottom of the Dock right-click menu: each has its own switch and the user can reorder
    them in Settings (page "right-click menu"). cfg.mnOrd stores the order as a nibble-packed permutation of 1..6. */
 #define MN_N 6
-static const WCHAR *const g_mnName[MN_N] = { L"速记工具", L"开机自启动", L"窗口合并 / 独立显示", L"任务管理器", L"Dock 设置…", L"退出 Dock" };
+static const WCHAR *const g_mnName[MN_N] = { L"打开速记工具", L"开机自动启动", L"窗口合并显示", L"打开任务管理器", L"Dock 设置…", L"退出 MiniDock" };
 static int *const g_mnVar[MN_N] = { &cfg.mnNotes, &cfg.mnAuto, &cfg.cmMerge, &cfg.mnTaskMgr, &cfg.cmDock, &cfg.mnExit };
 static void MnOrderGet(int o[MN_N]) {
     int seen = 0, v = cfg.mnOrd, ok = (v != 0);
@@ -22687,7 +22793,7 @@ static void MnOrderMove(int pos, int dir) {
     MnOrderSet(o);
 }
 #define IX_N 10
-static const WCHAR *const g_ixName[IX_N] = { L"文件夹：排序 / 显示方式 / 在资源管理器打开", L"以管理员身份运行", L"添加其他账号（QQ / 微信）", L"关闭（退出此应用）", L"复制", L"网页：以应用窗口打开 / 选择浏览器", L"重命名", L"设置图标", L"在右侧添加分割线", L"Dock 栏行为（拆分 / 合并 / 删除）" };
+static const WCHAR *const g_ixName[IX_N] = { L"文件夹：排序 / 显示方式 / 打开位置", L"以管理员身份运行一次", L"添加其他账号（QQ / 微信）", L"关闭此应用", L"复制文件或文件夹", L"网页：应用窗口 / 浏览器", L"重命名", L"更改图标", L"添加分割线", L"Dock 分栏（精简版关闭）" };
 static int *const g_ixVar[IX_N] = { &cfg.cmFolder, &cfg.cmAdmin, &cfg.cmAcct, &cfg.cmQuit, &cfg.cmCopy, &cfg.cmWeb, &cfg.cmRename, &cfg.cmIcon, &cfg.cmSep, &cfg.cmBar };
 static void IxOrderGet(int o[IX_N]) {
     unsigned long long v = ((unsigned long long)(unsigned)cfg.ixOrdHi << 32) | (unsigned)cfg.ixOrdLo; int seen = 0, ok = (v != 0);
@@ -22714,46 +22820,8 @@ static void AllWidgetsSet(BOOL on) {
     cfg.toolW = v; cfg.powerW = v; cfg.battW = v; cfg.imeW = v; cfg.sbIme = v; cfg.privW = v; cfg.deskW = v; cfg.netW = v; cfg.ttW = v; cfg.hicW = v; cfg.wxW = v;
 }
 static int AddTrayMenu(CmItem *m, int n) {
-    static CmItem sTheme[3], sMat[3], sDock[3], sSb[3], sTb[4];   /* the sub-menu arrays must outlive ShowMenu */
-    int a = 0;
-    BOOL lp = FindWindowW(CLS_LP, NULL) != NULL;
-    n = CmAdd(m, n, IDM_T_LP, lp ? L"隐藏启动台" : L"显示启动台", 0);
-    n = CmAdd(m, n, 0, L"", CM_SEP);   /* v4.1.6: 状态栏开关单独成一组，和启动台、小组件分开，不会一眼认错 */
-    n = CmAdd(m, n, IDM_T_SB, cfg.statusBar ? L"关闭状态栏" : L"开启状态栏", 0);
-    n = CmAdd(m, n, 0, L"", CM_SEP);
-    n = CmAdd(m, n, IDM_T_WG, AnyWidgetOn() ? L"关闭全部小组件" : L"打开全部小组件", 0);
-    n = CmAdd(m, n, 0, L"", CM_SEP);
-    a = CmAdd(sTheme, a, IDM_T_THEME_L, L"浅色", cfg.uiTheme == 0 ? CM_CHECK : 0);
-    a = CmAdd(sTheme, a, IDM_T_THEME_D, L"深色", cfg.uiTheme == 1 ? CM_CHECK : 0);
-    a = CmAdd(sTheme, a, IDM_T_THEME_SYS, L"跟随系统", cfg.uiTheme == 2 ? CM_CHECK : 0);
-    n = CmAddSub(m, n, L"切换主题", sTheme, a);
-    a = 0;
-    a = CmAdd(sMat, a, IDM_T_MAT_GLASS, L"毛玻璃", cfg.bgMode == 2 ? CM_CHECK : 0);
-    a = CmAdd(sMat, a, IDM_T_MAT_SOLID, L"纯色", cfg.bgMode == 0 ? CM_CHECK : 0);
-    a = CmAdd(sMat, a, IDM_T_MAT_LIQUID, L"液态玻璃", cfg.bgMode == 3 ? CM_CHECK : 0);
-    n = CmAddSub(m, n, L"切换材质", sMat, a);
-    a = 0;
-    a = CmAdd(sDock, a, IDM_T_DOCK0, L"常驻显示", cfg.mode == 0 ? CM_CHECK : 0);
-    a = CmAdd(sDock, a, IDM_T_DOCK1, L"自动隐藏", cfg.mode == 1 ? CM_CHECK : 0);
-    a = CmAdd(sDock, a, IDM_T_DOCK2, L"智能隐藏", cfg.mode == 2 ? CM_CHECK : 0);
-    n = CmAddSub(m, n, L"Dock 显示方式", sDock, a);
-    a = 0;
-    a = CmAdd(sSb, a, IDM_T_SB0, L"常驻显示", cfg.sbShowMode == 0 ? CM_CHECK : 0);
-    a = CmAdd(sSb, a, IDM_T_SB1, L"自动隐藏", cfg.sbShowMode == 1 ? CM_CHECK : 0);
-    a = CmAdd(sSb, a, IDM_T_SB2, L"智能隐藏", cfg.sbShowMode == 2 ? CM_CHECK : 0);
-    n = CmAddSub(m, n, L"状态栏显示方式", sSb, a);
-    n = CmAdd(m, n, 0, L"", CM_SEP);
-    n = CmAdd(m, n, IDM_T_RUN, L"显示未固定的运行图标", cfg.showRunning ? CM_CHECK : 0);
-    n = CmAdd(m, n, 0, L"", CM_SEP);
-    a = 0;
-    a = CmAdd(sTb, a, IDM_T_TB0, L"关闭隐藏", cfg.taskHide == 0 ? CM_CHECK : 0);
-    a = CmAdd(sTb, a, IDM_T_TB1, L"自动隐藏", cfg.taskHide == 1 ? CM_CHECK : 0);
-    a = CmAdd(sTb, a, IDM_T_TB2, L"永久隐藏", cfg.taskHide == 2 ? CM_CHECK : 0);
-    a = CmAdd(sTb, a, 0, L"", CM_SEP);
-    a = CmAdd(sTb, a, IDM_T_TBSET, L"系统任务栏设置…", 0);
-    n = CmAddSub(m, n, L"任务栏行为", sTb, a);
-    n = CmAdd(m, n, IDM_T_UPD, L"检查更新", 0);
-    n = CmAdd(m, n, 0, L"", CM_SEP);
+    /* Slim: tray and dock share the same short, explicit menu. Appearance is under
+       Dock 设置; always-on and pinned-only behavior is enforced, not a toggle. */
     return n;
 }
 
@@ -22769,7 +22837,7 @@ static int AddCommon(CmItem *m, int n, BOOL fromTray) {
         switch (e) {
         case 0: n = CmAdd(m, n, IDM_NOTES, g_mnName[0], cfg.notes ? CM_CHECK : 0); break;
         case 1: n = CmAdd(m, n, IDM_AUTOSTART, g_mnName[1], GetAutostart() ? CM_CHECK : 0); break;
-        case 2: n = CmAdd(m, n, IDM_MULTIMODE, cfg.multiMode ? L"窗口独立显示" : L"窗口合并显示", cfg.multiMode ? CM_CHECK : 0); break;
+        case 2: n = CmAdd(m, n, IDM_MULTIMODE, cfg.multiMode ? L"每个窗口单独显示图标" : L"同一应用的窗口合并显示", cfg.multiMode ? CM_CHECK : 0); break;
         case 3: n = CmAdd(m, n, IDM_TASKMGR, g_mnName[3], 0); break;
         case 4: n = CmAdd(m, n, IDM_SETTINGS, g_mnName[4], 0); break;
         default: n = CmAdd(m, n, IDM_EXIT, g_mnName[5], CM_RED); break;
@@ -22909,15 +22977,15 @@ static void ShowMenuAt(int item, BOOL fromTray) {
             n = CmAdd(m, n, IDM_CLOSEWIN, L"关闭此窗口", CM_RED);
             n = CmAdd(m, n, 0, L"", CM_SEP);
         } else if (it->type == T_GROUP) {
-            n = CmAdd(m, n, IDM_OPEN, L"打开", 0);
-            if (cfg.cmRename) n = CmAdd(m, n, IDM_RENAME, L"重命名…", 0);
-            if (cfg.cmIcon) n = CmAdd(m, n, IDM_SETICON, L"更改图标…", 0);
+            n = CmAdd(m, n, IDM_OPEN, L"打开应用组", 0);
+            if (cfg.cmRename) n = CmAdd(m, n, IDM_RENAME, L"重命名应用组…", 0);
+            if (cfg.cmIcon) n = CmAdd(m, n, IDM_SETICON, L"更改应用组图标…", 0);
             n = CmAdd(m, n, IDM_GROUPWIDE, (it->appmode & 2) ? L"恢复为标准图标" : L"显示为宽图标（8 个缩略图）", 0);
             if (it->appmode & 1) n = CmAdd(m, n, IDM_CLEARTEMP, L"清空临时组", 0);
             n = CmAdd(m,n,IDM_GROUPSET,L"应用组设置…",0);
             n = CmAdd(m, n, IDM_UNGROUP, L"解散应用组", 0);
             if (cfg.cmSep) n = CmAdd(m, n, IDM_ADDSEP_AFTER, L"在右侧添加分割线", 0);
-            n = CmAdd(m, n, IDM_REMOVE, L"从 Dock 移除", CM_RED);
+            n = CmAdd(m, n, IDM_REMOVE, L"从 Dock 移除此应用组", CM_RED);
             n = CmAdd(m, n, 0, L"", CM_SEP);
         } else if (it->type == T_NOTE) {
             n = CmAdd(m, n, IDM_OPEN, L"打开速记", 0);
@@ -22925,8 +22993,8 @@ static void ShowMenuAt(int item, BOOL fromTray) {
             n = CmAdd(m, n, 0, L"", CM_SEP);
         } else if (it->type == T_TRASH) {
             n = CmAdd(m, n, IDM_OPEN, L"打开回收站", 0);
-            n = CmAdd(m, n, IDM_EMPTYBIN, L"清空回收站", 0);
-            n = CmAdd(m, n, IDM_REMOVE, L"从 Dock 移除", CM_RED);
+            n = CmAdd(m, n, IDM_EMPTYBIN, L"清空回收站…", 0);
+            n = CmAdd(m, n, IDM_REMOVE, L"从 Dock 取消固定回收站", CM_RED);
             n = CmAdd(m, n, 0, L"", CM_SEP);
         } else if (it->type == T_FILE && !lstrcmpW(it->path, L"mdock:launchpad")) {
             n = CmAdd(m, n, IDM_OPEN, L"打开启动台", 0);
@@ -22934,7 +23002,7 @@ static void ShowMenuAt(int item, BOOL fromTray) {
             n = CmAdd(m, n, IDM_LPSETTINGS, L"启动台设置…", 0);
             n = CmAdd(m, n, 0, L"", CM_SEP);
         } else {
-            n = CmAdd(m, n, IDM_OPEN, it->running && it->type == T_FILE ? L"显示 / 最小化" : L"打开", 0);
+            n = CmAdd(m, n, IDM_OPEN, it->running && it->type == T_FILE ? L"切换到窗口 / 最小化" : L"打开", 0);
             {   /* v3.3.0: the entries follow the order and the switches of the settings page; a separator is put between "actions" and "edit" entries */
                 static CmItem bar[5];
                 int ox[IX_N], lastKind = -1; IxOrderGet(ox);
@@ -22949,7 +23017,7 @@ static void ShowMenuAt(int item, BOOL fromTray) {
                     lastKind = kind;
                     switch (e) {
                     case 0: {
-                        n = CmAdd(m, n, IDM_OPENFOLDER, L"在资源管理器中打开", 0);
+                        n = CmAdd(m, n, IDM_OPENFOLDER, L"在文件资源管理器中打开", 0);
                         int so = FV_SORT(it), asc = FV_ASC(it), vw = FolderViewEff(it), ns = 0, nv = 0;
                         ns = CmAdd(sSort, ns, IDM_FS_NAME, L"名称", so == 1 ? CM_CHECK : 0);
                         ns = CmAdd(sSort, ns, IDM_FS_MOD, L"修改时间", so == 0 ? CM_CHECK : 0);
@@ -22962,13 +23030,13 @@ static void ShowMenuAt(int item, BOOL fromTray) {
                         n = CmAddSub(m, n, L"排序方式", sSort, ns);
                         n = CmAddSub(m, n, L"显示方式", sView, nv);
                         break; }
-                    case 1: n = CmAdd(m, n, IDM_RUNADMIN, L"以管理员身份运行", 0); n = CmAdd(m, n, IDM_ADMINALWAYS, L"每次都以管理员身份运行", AdminAlways(it->path) ? CM_CHECK : 0); break;
+                    case 1: n = CmAdd(m, n, IDM_RUNADMIN, L"以管理员身份运行一次", 0); n = CmAdd(m, n, IDM_ADMINALWAYS, L"始终以管理员身份运行", AdminAlways(it->path) ? CM_CHECK : 0); break;
                     case 2: n = CmAdd(m, n, IDM_ADDACCT, L"添加其他账号", 0); break;
-                    case 3: n = CmAdd(m, n, IDM_QUITAPP, L"关闭（退出此应用）", 0); break;
-                    case 4: n = CmAdd(m, n, IDM_COPYFILE, L"复制", 0); break;
+                    case 3: n = CmAdd(m, n, IDM_QUITAPP, L"关闭此应用（退出程序）", CM_RED); break;
+                    case 4: n = CmAdd(m, n, IDM_COPYFILE, L"复制文件或文件夹", 0); break;
                     case 5: n = CmAdd(m, n, IDM_WEBAPP, L"以应用窗口打开", it->appmode ? CM_CHECK : 0); n = CmAdd(m, n, IDM_WEBBROWSER, L"选择打开的浏览器…", 0); break;
                     case 6: n = CmAdd(m, n, IDM_RENAME, L"重命名…", 0); break;
-                    case 7: n = CmAdd(m, n, IDM_SETICON, L"设置图标…", 0); break;
+                    case 7: n = CmAdd(m, n, IDM_SETICON, L"更改图标…", 0); break;
                     case 8: n = CmAdd(m, n, IDM_ADDSEP_AFTER, L"在右侧添加分割线", 0); break;
                     default: {
                         int bn = 0, s0, e0; BarSeg(item, &s0, &e0);
@@ -22982,7 +23050,7 @@ static void ShowMenuAt(int item, BOOL fromTray) {
                     }
                 }
                 if (it->temp) { if (lastKind >= 0) n = CmAdd(m, n, 0, L"", CM_SEP); n = CmAdd(m, n, IDM_PIN, L"固定到 Dock", 0); }
-                else { if (lastKind == 0) n = CmAdd(m, n, 0, L"", CM_SEP); n = CmAdd(m, n, IDM_REMOVE, L"从 Dock 移除", CM_RED); }
+                else { if (lastKind == 0) n = CmAdd(m, n, 0, L"", CM_SEP); n = CmAdd(m, n, IDM_REMOVE, L"从 Dock 取消固定", CM_RED); }
             }
             n = CmAdd(m, n, 0, L"", CM_SEP);
         }
@@ -23063,9 +23131,10 @@ static WCHAR g_q[64];
 static BOOL g_searching;
 static BOOL g_searchFocus;   /* 自绘搜索框是否获得焦点 */
 static RECT g_backRc;
+/* MiniDock Slim: only tabs belonging to retained pages are reachable. */
 static const struct { int a, b; const WCHAR *na, *nb; } g_tabGrp[] = {
-    { 1, 21, L"Dock栏个性化", L"图标个性化" }, { 4, 30, L"小组件设置", L"小组件与桌面卡片库" }, { 3, 32, L"悬停与窗口缩放", L"功能交互" }, { 6, 50, L"通用性能", L"自定义性能开关" },
-    { 10, 51, L"启动台设置", L"启动台功能" }, { 5, 52, L"图标自定义", L"快捷键" }, { 11, 53, L"状态栏个性化", L"状态栏功能" } };
+    { 1, 21, L"Dock栏个性化", L"图标个性化" }, { 3, 32, L"悬停与窗口缩放", L"多窗口交互" },
+    { 5, 52, L"图标与项目", L"快捷键" } };
 static int TabGrp(void) { for (int i = 0; i < (int)(sizeof g_tabGrp / sizeof g_tabGrp[0]); i++) if (g_page == g_tabGrp[i].a || g_page == g_tabGrp[i].b) return i; return -1; }
 static BOOL HasTabs(void) { return !g_searching && TabGrp() >= 0; }
 
@@ -23076,10 +23145,11 @@ static float g_sidebarAnimW = -1.f;
 static int SidebarWidth(void) { return (int)(g_sidebarAnimW >= 0.f ? g_sidebarAnimW + 0.5f : Sc(g_sidebarCollapsed ? SBW_COMPACT : SBW)); }
 #define UI_PAD 36         /* content margin left / right of the cards */
 #define NPAGE 12
-#define NENT 10
+#define NENT 6
 #define P_ABOUT 8
 static const WCHAR *g_pageName[NPAGE] = { L"通用", L"个性化", L"位置与显示", L"交互动效", L"小组件与桌面卡片", L"图标与快捷键", L"性能", L"配置与备份", L"关于", L"右键菜单配置", L"启动台", L"状态栏" };
-static const int g_ent[NENT] = { 0, 1, 3, 10, 5, 4, 11, 9, 6, 8 };   /* sidebar order */
+/* MiniDock Slim: only the six retained settings entries are visible. */
+static const int g_ent[NENT] = { 0, 1, 3, 5, 6, 8 };
 static int TabIconOf(int page) { static const int ic[NPAGE] = { 0, 1, 99, 2, 4, 3, 6, 99, 7, 5, 8, 9 }; return page >= 0 && page < NPAGE ? ic[page] : 0; }
 #define SUBBASE 20
 #define NSUB 31   /* entries of g_sub below (an initializer longer than this was silently cut, which left the last page without a parent) */
@@ -23091,6 +23161,50 @@ _Static_assert(sizeof(g_sub) / sizeof(g_sub[0]) == NSUB, "NSUB must match g_sub"
 static int DirParent(int p) { for (int i = 0; i < NSUB; i++) if (g_sub[i].page == p) return g_sub[i].parent; return 0; }   /* the page one level up (a sub-page can sit under another sub-page) */
 static int ParentOf(int p) { for (int d = 0; d < 4 && p >= SUBBASE; d++) p = DirParent(p); return p < NPAGE ? p : 0; }   /* the main page it belongs to: always a valid index */
 static const WCHAR *SubName(int p) { for (int i = 0; i < NSUB; i++) if (g_sub[i].page == p) return g_sub[i].name; return L""; }
+
+/* MiniDock Slim: kept features only. Removed pages and rows stay in upstream source for easy rebasing,
+   but are never exposed by the slim settings UI. */
+static BOOL SlimPageAllowed(int p) {
+    return p == 0 || p == 1 || p == 3 || p == 5 || p == 6 || p == P_ABOUT ||
+           p == 20 || p == 21 || p == 27 || p == 28 || p == 32 || p == 52;
+}
+static BOOL SlimStarts(const WCHAR *t, const WCHAR *prefix) {
+    return wcsncmp(t, prefix, wcslen(prefix)) == 0;
+}
+static BOOL SlimRowAllowed(const Row *r) {
+    int p = r->page;
+    const WCHAR *t = r->label;
+    if (!SlimPageAllowed(p)) return FALSE;
+    if (!t) return TRUE;
+    if (p == 0) {
+        return !(wcsstr(t, L"系统任务栏行为") || !wcscmp(t, L"隐藏系统任务栏") ||
+                 !wcscmp(t, L"任务栏显示在屏幕顶部") || !wcscmp(t, L"打开 Windows 任务栏设置") ||
+                 wcsstr(t, L"Ctrl + 悬停临时显示任务栏") || wcsstr(t, L"系统要求：此功能仅适用于 Windows 11"));
+    }
+    if (p == 1) {
+        return !(!wcscmp(t, L"Dock 分栏") || !wcscmp(t, L"立体台案") || !wcscmp(t, L"立体台案设置") ||
+                 !wcscmp(t, L"显示图标倒影") || !wcscmp(t, L"倒影设置"));
+    }
+    if (p == 5) return !(!wcscmp(t, L"新建应用组") || wcsstr(t, L"新建临时周转组"));
+    if (p == 28) return !(wcsstr(t, L"启动台") || wcsstr(t, L"勾选后会添加到 Dock：开始"));
+    if (p == 32) {
+        return !wcscmp(t, L"多窗口应用交互") || !wcscmp(t, L"同一应用打开多个文档 / 窗口时") ||
+               SlimStarts(t, L"合并显示：只显示一个应用图标");
+    }
+    if (p == 6) {
+        return !wcscmp(t, L"当前占用") || !wcscmp(t, L"内存（工作集 / 私有）") ||
+               !wcscmp(t, L"系统对象（GDI / USER / 句柄）") || !wcscmp(t, L"总开关") ||
+               !wcscmp(t, L"节能模式（关闭全部高耗能特效）") || !wcscmp(t, L"低电量自动节能") ||
+               !wcscmp(t, L"低电量阈值") || !wcscmp(t, L"内存释放") || !wcscmp(t, L"空闲时自动释放内存") ||
+               !wcscmp(t, L"空闲多久后释放") || !wcscmp(t, L"立即释放内存") ||
+               !wcscmp(t, L"高耗能功能开关") || !wcscmp(t, L"悬停窗口预览") || !wcscmp(t, L"最小化动画");
+    }
+    if (p == 52) {
+        return !wcscmp(t, L"全局快捷键") || !wcscmp(t, L"启用显示 / 隐藏 Dock 的全局快捷键") ||
+               !wcscmp(t, L"显示 / 隐藏 Dock") || SlimStarts(t, L"点击某一项后按下新的组合键即可设置");
+    }
+    return TRUE;
+}
 
 static WCHAR g_batchDir[MAX_PATH];
 static WCHAR g_darkBatchDir[MAX_PATH];
@@ -23345,6 +23459,7 @@ static void BuildRows(void) {
     if (!g_row) { g_nrow = 0; g_nvis = 0; return; }
     for (int i = 0; i < ROW_MAX; i++) { g_togA[i] = -1.f; g_rowHA[i] = 0.f; }   /* new rows start in their final state: no animation on page switch */
     g_nrow = 0;
+    if (!SlimPageAllowed(g_page)) g_page = 0;
     GetMon();
     g_nmonOpt = g_nmon < 1 ? 1 : (g_nmon > 8 ? 8 : g_nmon);
     /* Older builds encoded “all displays” as monitor == monitor-count. Migrate that value to
@@ -23886,7 +24001,7 @@ static void BuildRows(void) {
     RCmb(P, L"网页使用的浏览器", &cfg.browser, o_browser, 5);
 
     P = 28;  /* ---- 系统图标 ---- */
-    RTxt(P, L"勾选后会添加到 Dock：开始、设置、资源管理器、此电脑、浏览器、启动台在最左侧，回收站在最右侧。启动台会以全屏网格列出所有应用，支持直接输入搜索。", 50);
+    RTxt(P, L"勾选后会添加到 Dock：开始、设置、资源管理器、此电脑、浏览器；回收站在最右侧。", 44);
     for (int k = 0; k < SYS_N; k++) RTogA(P, g_sysName[k], A_SYS0 + k, NULL);
     RTog(P, L"启动台使用小窗口模式", &cfg.lpSmall, L"快捷键可在“交互动效”页修改");
 
@@ -23916,7 +24031,7 @@ static void BuildRows(void) {
     }
 
     P = 52;  /* ---- 快捷键：所有全局快捷键集中在这里 ---- */
-    RHdr(P, L"Dock 与启动台");
+    RHdr(P, L"全局快捷键");
     RTog(P, L"启用显示 / 隐藏 Dock 的全局快捷键", &cfg.hotkey, L"随时显示 / 隐藏 Dock");
     RHk(P, L"显示 / 隐藏 Dock", A_HKEDIT, cfg.hkMods, cfg.hkVk);
     RHk(P, L"显示 / 隐藏启动台", A_LPHKEDIT, cfg.lpHkMods, cfg.lpHkVk);
@@ -24088,6 +24203,17 @@ static void BuildRows(void) {
     RBtn(P, L"恢复默认设置", A_RESET);
     RBtn(P, L"删除所有配置并恢复默认（图标、应用组、启动台、设置）…", A_RESETALL);
 
+    /* MiniDock Slim: compact the upstream row list down to retained features only. */
+    {
+        int nw = 0;
+        for (int i = 0; i < g_nrow; i++) {
+            if (SlimRowAllowed(&g_row[i])) {
+                if (nw != i) g_row[nw] = g_row[i];
+                nw++;
+            }
+        }
+        g_nrow = nw;
+    }
 }
 
 /* ---- visibility / layout ---- */
@@ -25917,6 +26043,7 @@ static void ClampScroll(void) {
 }
 
 static void SwitchPage(int p) {
+    if (!SlimPageAllowed(p)) p = 0;   /* MiniDock Slim: removed pages cannot be opened */
     if (p != g_page) { g_pgA = 0.f; g_pgT0 = GetTickCount(); }   /* start the fade / slide-in */
     g_page = p;
     g_scroll = 0;
@@ -28761,27 +28888,6 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show) {
     if (mtx) CloseHandle(mtx);
     return 0;
 }
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 

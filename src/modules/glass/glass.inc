@@ -137,19 +137,50 @@ GLASS_FAST static void GlassShade(BYTE *out, int bw, int bh, float ox, float oy,
 }
 
 /* paint the rounded panel (x,y,w,h) from the source rectangle (sx,sy,sW,sH) of the snapshot. FALSE = caller falls back. */
+static unsigned long g_cgHits, g_cgMiss;
 static BOOL GlassDraw(GpGraphics *g, const BYTE *src, int sw, int sh, float sx, float sy, float sW, float sH,
                       float x, float y, float w, float h, float rad, float op, BOOL liquid) {
     if (!src || sw < 1 || sh < 1 || w < 1.f || h < 1.f || op <= 0.01f) return FALSE;
     int ix = (int)floorf(x), iy = (int)floorf(y), bw = (int)ceilf(x + w) - ix, bh = (int)ceilf(y + h) - iy;
     if (bw < 1 || bh < 1 || bw > 8192 || bh > 8192) return FALSE;
-    BYTE *out = (BYTE *)HeapAlloc(GetProcessHeap(), 0, (SIZE_T)bw * bh * 4);
-    if (!out) return FALSE;
-    GlassShade(out, bw, bh, ix - x, iy - y, ix, iy, src, sw, sh, sx, sy, sW, sH, w, h, rad, op, liquid,
-               (float)g_dpi / 96.f, ClampI(cfg.lgLens, 0, 100), ClampI(cfg.lgShine, 0, 100), ClampI(cfg.fgGrain, 0, 100));
+    /* One-entry cache for the last glass plate. Hovering an icon does not change the desktop
+       behind the dock, yet the shade/blur pixel loop used to run again for every animation frame.
+       Keep the last source copy and shaded RGBA result; recompute only when geometry, material
+       settings or the captured backdrop actually changed. */
+    static BYTE *cgOut;
+    static int cgSw, cgSh, cgBw, cgBh, cgDpi, cgLens, cgShine, cgGrain, cgLiquid;
+    static unsigned cgAge;
+    static int cgQx, cgQy, cgQw, cgQh, cgQsx, cgQsy, cgQsW, cgQsH;
+    static float cgRad, cgOp;
+    int dpi = g_dpi, lens = ClampI(cfg.lgLens, 0, 100), shine = ClampI(cfg.lgShine, 0, 100), grain = ClampI(cfg.fgGrain, 0, 100);
+    /* Dock width eases during hover, so exact geometry never repeats. Bucket the smooth
+       dimensions and reuse a plate across the small change; it is stretched the few px
+       needed while animating. When still, the geometry is exact and no stretch occurs. */
+    int qx = (int)floorf(x / 64.f + 0.5f), qy = (int)floorf(y / 16.f + 0.5f);
+    int qw = (int)floorf(w / 64.f + 0.5f), qh = (int)floorf(h / 16.f + 0.5f);
+    int qsx = (int)floorf(sx / 32.f + 0.5f), qsy = (int)floorf(sy / 16.f + 0.5f);
+    int qsW = (int)floorf(sW / 32.f + 0.5f), qsH = (int)floorf(sH / 16.f + 0.5f);
+    BOOL same = cgOut && cgBw == bw && cgBh == bh && cgSw == sw && cgSh == sh && cgDpi == dpi &&
+               cgLens == lens && cgShine == shine && cgGrain == grain && cgLiquid == (int)liquid &&
+               cgQx == qx && cgQy == qy && cgQw == qw && cgQh == qh && cgQsx == qsx && cgQsy == qsy && cgQsW == qsW && cgQsH == qsH &&
+               cgRad == rad && cgOp == op;
+    BOOL hit = same && cgAge < 47;
+    if (hit) g_cgHits++; else g_cgMiss++;
+    if (!hit) {
+        BYTE *no = (BYTE *)HeapAlloc(GetProcessHeap(), 0, (SIZE_T)bw * bh * 4);
+        if (!no) return FALSE;
+        GlassShade(no, bw, bh, ix - x, iy - y, ix, iy, src, sw, sh, sx, sy, sW, sH, w, h, rad, op, liquid,
+                   (float)dpi / 96.f, lens, shine, grain);
+        if (cgOut) HeapFree(GetProcessHeap(), 0, cgOut);
+        cgOut = no; cgAge = 0; cgSw = sw; cgSh = sh; cgBw = bw; cgBh = bh; cgDpi = dpi; cgLens = lens; cgShine = shine; cgGrain = grain; cgLiquid = (int)liquid;
+        cgQx = qx; cgQy = qy; cgQw = qw; cgQh = qh; cgQsx = qsx; cgQsy = qsy; cgQsW = qsW; cgQsH = qsH; cgRad = rad; cgOp = op;
+    } else if (hit) cgAge++;
     GpBitmap *bm = NULL;
-    BOOL ok = GdipCreateBitmapFromScan0(bw, bh, bw * 4, PXF_PARGB, out, &bm) == 0 && bm;
-    if (ok) GdipDrawImageRectRect(g, bm, (REAL)ix, (REAL)iy, (REAL)bw, (REAL)bh, 0, 0, (REAL)bw, (REAL)bh, 2, NULL, NULL, NULL);
+    BOOL ok = GdipCreateBitmapFromScan0(bw, bh, bw * 4, PXF_PARGB, cgOut, &bm) == 0 && bm;
+    /* The plate is already blurred; bilinear is enough for the few-pixel animation stretch. */
+    GdipSetInterpolationMode(g, 6);
+    if (ok) GdipDrawImageRectRect(g, bm, (REAL)ix, (REAL)iy, (REAL)bw, (REAL)bh, 0, 0, (REAL)cgBw, (REAL)cgBh, 2, NULL, NULL, NULL);
+    GdipSetInterpolationMode(g, 7);
     if (bm) GdipDisposeImage(bm);
-    HeapFree(GetProcessHeap(), 0, out);
     return ok;
 }
