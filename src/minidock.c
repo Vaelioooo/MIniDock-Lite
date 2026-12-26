@@ -6625,10 +6625,7 @@ static void DrawWBar(GpGraphics *G_, float bx, float by, float bw, float bh, flo
     DrawBar(G_, bx, by, bw, bh, rad, tx, ty);
     cfg.opacity = keep;
 }
-static double SlimProfNow(void) { LARGE_INTEGER q, f; QueryPerformanceCounter(&q); QueryPerformanceFrequency(&f); return (double)q.QuadPart / (double)f.QuadPart; }
 static BOOL RenderFrame(void) {
-    double _prof0 = SlimProfNow();
-    double _profBar = 0.0, _profIcons = 0.0;
     if (!g_hwnd || !g_g) return FALSE;
     DWORD nowMs = GetTickCount();
     double nowF = FrameNowMs();   /* GetTickCount steps in ~16 ms: too coarse to time 120 Hz+ frames */
@@ -6778,7 +6775,6 @@ static BOOL RenderFrame(void) {
         else { float u = wAncL - ancGap; for (int k = g_wn - 1; k >= 0; k--) { u -= g_wWid[g_wk[k]]; g_wU[g_wk[k]] = u; u -= gapW; } }
     }
 
-    double _prof1 = SlimProfNow();
     GdipGraphicsClear(G_, 0);
     if (hda < 0.995f) {
         GdipResetWorldTransform(G_);
@@ -6794,7 +6790,6 @@ static BOOL RenderFrame(void) {
         if (noHint) { /* nothing to draw for the dock part */ }
         else if (cfg.shelf) { if (!cfg.shelfFront) DrawShelf(G_, bx, by, bw, bh); }   /* the plate is replaced by the slab; icons stand in front of it */
         else {
-            double _profBar0 = SlimProfNow();
             int nb = 0; for (int i = 0; i < n; i++) if (IsBrk(&items[i])) nb++;
             if (nb == 0 || !cfg.dockSplit) DrawBar(G_, bx, by, bw, bh, rad, tx, ty);
             else {   /* split dock: one plate for every run of icons between two breaks */
@@ -6807,7 +6802,6 @@ static BOOL RenderFrame(void) {
                     }
                 }
             }
-            _profBar = SlimProfNow() - _profBar0;
         }
         if (n == 0 && !noHint) DrawCentered(G_, L"将应用 / 文件夹 / 网址拖到这里", g_font, bx, by, bw, bh, g_dark ? ARGBC(190, 255, 255, 255) : ARGBC(190, 40, 40, 40));
 
@@ -6925,9 +6919,9 @@ static BOOL RenderFrame(void) {
             GdipSetImageAttributesColorMatrix(g_attrRefl2, 1, TRUE, c2, NULL, 0);
         }
         ARGB plateC = cfg.plateMode ? PlateArgb() : 0;
-        double _profIcons0 = SlimProfNow();
-        /* Animated hover scales every icon each frame. High-quality bilinear is visually
-           close to bicubic at these small scales and much cheaper in the GDI+ software path. */
+        /* Animated hover scales every icon each frame. Nearest-neighbour sampling at these
+           sizes is ~9x cheaper than bicubic in the GDI+ software path; the cached master
+           icons are already high resolution. Settled frames restore full-quality mode 7. */
         GdipSetInterpolationMode(G_, 5);
         BOOL bAct = FALSE;
         for (int i = 0; i < n; i++) {
@@ -6982,7 +6976,6 @@ static BOOL RenderFrame(void) {
                 FillRR(G_, dc, dx, dy, dw, dh, rr);
             }
         }
-        _profIcons = SlimProfNow() - _profIcons0;
         GdipSetInterpolationMode(G_, 7);
         if (bAct) anim = TRUE;
 
@@ -7035,7 +7028,6 @@ static BOOL RenderFrame(void) {
     g_barScr.nw = g_wn;
     for (int k = 0; k < g_wn && k < 2; k++) g_barScr.w[k] = g_wScr[g_wk[k]];
 
-    double _prof2 = SlimProfNow();
     POINT pt = { winX, winY }, src = { 0, 0 };
     SIZE sz = { winW, winH };
     BLENDFUNCTION bf = { AC_SRC_OVER, 0, 255, AC_SRC_ALPHA };
@@ -7064,15 +7056,12 @@ static BOOL RenderFrame(void) {
         }
         g_nmir = activeMirrors;
     } else if (g_nmir) MirDestroyAll();
-    double _prof3 = SlimProfNow();
     UpdateBackdrop();
     if (gFsTgt && gFsOff > 0.995f && !gFsHidden) {   /* fully slid out: take the window off screen without a blink */
         gFsHidden = TRUE;
         ShowWindow(g_hwnd, SW_HIDE);
         UpdateBackdrop();
     }
-    double _prof4 = SlimProfNow();
-    { static int _n; static double _s0,_s1,_s2,_s3,_s4,_s5,_s6; _s0+=_prof1-_prof0; _s1+=_prof2-_prof1; _s2+=_prof3-_prof2; _s3+=_prof4-_prof3; _s4+=_prof4-_prof0; _s5+=_profBar; _s6+=_profIcons; if(++_n>=30){ FILE *_f=fopen("C:\\Users\\Vaelioooo\\AppData\\Local\\Temp\\minidock-prof.txt","a"); if(_f){ fprintf(_f,"n=%d avg total %.3f ms | prep %.3f draw %.3f ulw %.3f rest %.3f | bar %.3f icons %.3f | glass hit %lu miss %lu\n",_n,_s4*1000/_n,_s0*1000/_n,_s1*1000/_n,_s2*1000/_n,_s3*1000/_n,_s5*1000/_n,_s6*1000/_n,g_cgHits,g_cgMiss); fclose(_f); } _n=0;_s0=_s1=_s2=_s3=_s4=_s5=_s6=0; } }
     return anim;
 }
 
@@ -21204,7 +21193,9 @@ static GpBitmap *LpPageImage(LpCtx *c, int page) {
     if (GdipGetImageGraphicsContext(b, &g) != 0) { GdipDisposeImage(b); return NULL; }
     SetupG(g);
     GdipGraphicsClear(g, 0);
-    ARGB tc = g_dark ? ARGBC(255, 240, 240, 245) : ARGBC(255, 28, 28, 34);
+    /* The launchpad may follow its own theme; using the dock's g_dark here made
+       light frosted pages carry pale text (washed out and blurry-looking). */
+    ARGB tc = AppearanceDark(cfg.lpAppearance) ? ARGBC(255, 246, 246, 249) : ARGBC(255, 18, 21, 28);
     int cnt = LpCount(c);
     for (int k = 0; k < c->per; k++) {
         int idx = page * c->per + k;
@@ -21372,6 +21363,17 @@ static BOOL LpGpuSlide(LpCtx *c, HWND h) {
     }
     return TRUE;
 }
+/* Soft tinted halo for the hovered launchpad tile. Two translucent rounded layers
+   feather the edge instead of dropping a hard grey/white slab behind the icon. */
+static void LpDrawHoverPlate(GpGraphics *g, float x, float y, float w, float h) {
+    BOOL d = AppearanceDark(cfg.lpAppearance);
+    ARGB halo = d ? ARGBC(18, 255, 255, 255) : ARGBC(12, 30, 96, 108);
+    ARGB body = d ? ARGBC(22, 255, 255, 255) : ARGBC(18, 30, 96, 108);
+    ARGB edge = d ? ARGBC(36, 255, 255, 255) : ARGBC(42, 255, 255, 255);
+    FillRR(g, halo, x - 4, y - 1, w + 8, h + 2, 21);
+    FillRR(g, body, x + 3, y + 3, w - 6, h - 6, 18);
+    StrokeRR(g, edge, 1.f, x + 1, y + 1, w - 2, h - 2, 19);
+}
 static void LpDraw(LpCtx *c, HWND h) {
     c->lastDraw = GetTickCount();
     g_lpIcoBudget = 100000; g_lpIcoPending = FALSE;   /* every icon is decoded in the frame that needs it: a cached page must never keep an icon missing */
@@ -21527,7 +21529,7 @@ static void LpDraw(LpCtx *c, HWND h) {
             if (p >= c->page - 1 && p <= c->page + 1) {
                 float shift = p * (float)c->W - c->off;
                 float x = c->gx + (k % c->cols) * c->cw + shift, y = c->gy + (k / c->cols) * c->ch;
-                FillRR(g, AppearanceDark(cfg.lpAppearance) ? ARGBC(46, 255, 255, 255) : ARGBC(34, 0, 0, 0), x + 4, y + 2, c->cw - 8, c->ch - 8, 16);
+                LpDrawHoverPlate(g, x + 4, y + 2, c->cw - 8, c->ch - 8);
             }
         }
         for (int p = c->page - 1; p <= c->page + 1; p++) {
@@ -21552,7 +21554,7 @@ static void LpDraw(LpCtx *c, HWND h) {
                 int idx = p * c->per + k;
                 if (idx >= cnt) break;
                 float x = c->gx + (k % c->cols) * c->cw + shift, y = c->gy + (k / c->cols) * c->ch;
-                if (idx == c->hover) FillRR(g, AppearanceDark(cfg.lpAppearance) ? ARGBC(46, 255, 255, 255) : ARGBC(34, 0, 0, 0), x + 4, y + 2, c->cw - 8, c->ch - 8, 16);
+                if (idx == c->hover) LpDrawHoverPlate(g, x + 4, y + 2, c->cw - 8, c->ch - 8);
                 LpDrawCell(c, g, idx, x, y, tc, idx == c->dragSrc);
             }
         }
@@ -21598,7 +21600,7 @@ static void LpDraw(LpCtx *c, HWND h) {
         DrawCentered(g, L"点击名称可重命名 · 右键图标可移出文件夹", g_fS, px, py + Sc(50), pw, (float)Sc(20), sub);
         for (int k = 0; k < fo->n; k++) {
             float x = px + Sc(30) + (k % 5) * c->cw, y = py + Sc(76) + (k / 5) * c->ch;
-            if (k == c->fhover) FillRR(g, AppearanceDark(cfg.lpAppearance) ? ARGBC(46, 255, 255, 255) : ARGBC(34, 0, 0, 0), x + 4, y + 2, c->cw - 8, c->ch - 8, 16);
+            if (k == c->fhover) LpDrawHoverPlate(g, x + 4, y + 2, c->cw - 8, c->ch - 8);
             LpApp *a = &c->a[fo->app[k]];
             GpBitmap *ic = LpIcon(a);
             float iy = y + (c->ch - c->is - Sc(34)) / 2;
@@ -28926,11 +28928,6 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show) {
     if (mtx) CloseHandle(mtx);
     return 0;
 }
-
-
-
-
-
 
 
 

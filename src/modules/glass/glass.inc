@@ -137,7 +137,6 @@ GLASS_FAST static void GlassShade(BYTE *out, int bw, int bh, float ox, float oy,
 }
 
 /* paint the rounded panel (x,y,w,h) from the source rectangle (sx,sy,sW,sH) of the snapshot. FALSE = caller falls back. */
-static unsigned long g_cgHits, g_cgMiss;
 typedef struct GlassPlateCache {
     BYTE *out;
     int sw, sh, bw, bh, dpi, lens, shine, grain, liquid;
@@ -155,7 +154,7 @@ static BOOL GlassDraw(GpGraphics *g, const BYTE *src, int sw, int sh, float sx, 
     int ix = (int)floorf(x), iy = (int)floorf(y), bw = (int)ceilf(x + w) - ix, bh = (int)ceilf(y + h) - iy;
     if (bw < 1 || bh < 1 || bw > 8192 || bh > 8192) return FALSE;
     /* Hover changes the bar width every frame, and sweeping back and forth revisits the
-       same widths. Keep eight shaded plates (LRU-ish ring); this avoids rerunning the blur
+       same widths. Keep 48 shaded plates (ring by age); this avoids rerunning the blur
        loop each time the pointer swings back over a previously visited width. */
     int dpi = g_dpi, lens = ClampI(cfg.lgLens, 0, 100), shine = ClampI(cfg.lgShine, 0, 100), grain = ClampI(cfg.fgGrain, 0, 100);
     /* Dock width eases during hover, so exact geometry never repeats. Bucket the smooth
@@ -174,9 +173,7 @@ static BOOL GlassDraw(GpGraphics *g, const BYTE *src, int sw, int sh, float sx, 
             q->qx == qx && q->qy == qy && q->qw == qw && q->qh == qh && q->qsx == qsx && q->qsy == qsy && q->qsW == qsW && q->qsH == qsH &&
             q->rad == rad && q->op == op && q->age < 240) { ce = q; break; }
     }
-    if (ce) g_cgHits++;
-    else {
-        g_cgMiss++;
+    if (!ce) {
         ce = &g_gpc[g_gpcNext];
         g_gpcNext = (g_gpcNext + 1) % GPC_COUNT;
         BYTE *no = (BYTE *)HeapAlloc(GetProcessHeap(), 0, (SIZE_T)bw * bh * 4);
