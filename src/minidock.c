@@ -3738,8 +3738,8 @@ static BOOL UpdateFrost(void) {
     }
     /* Slim: keep the glass close to live. Capturing the small dock strip is cheap and the
        blurred content is still only re-rasterised when its hash actually changes. */
-    DWORD gap = 300;
-    if (!g_frostForce && g_frostLast && now - g_frostLast < gap - 60) return FALSE;
+    DWORD gap = 80;
+    if (!g_frostForce && g_frostLast && now - g_frostLast < 20) return FALSE;
     g_frostForce = FALSE; g_frostLast = now;
     return UpdateFrostNow();
 }
@@ -27254,7 +27254,7 @@ static void ApplySettings(void) {
     { int effective = MinAnimActive() ? 1 : 0, sig = effective ? 1 + (cfg.minStyle == 1) : 0; if (sig != lastMinAnim) { lastMinAnim = sig; SetMinHook(effective); } }
     if (g_hwnd) {
         if (EcoActive()) KillTimer(g_hwnd, T_FROST);
-        else SetTimer(g_hwnd, T_FROST, 300, NULL);
+        else SetTimer(g_hwnd, T_FROST, 80, NULL);
     }
     HideTaskbarButton(g_hwnd);
     {   /* rebuilding every group icon is expensive: only do it when something they are drawn from changed
@@ -28992,8 +28992,8 @@ static LRESULT CALLBACK DockProc(HWND h, UINT m, WPARAM w, LPARAM l) {
             else {
                 BOOL ch = UpdateFrost();
                 if (ch) Kick();
-                if (BootQuiet() || !g_frostLast) SetTimer(h, T_FROST, 300, NULL);   /* the first backdrop comes as soon as the start-up settle time is over */
-                else SetTimer(h, T_FROST, 300, NULL);
+                if (BootQuiet() || !g_frostLast) SetTimer(h, T_FROST, 80, NULL);   /* the first backdrop comes as soon as the start-up settle time is over */
+                else SetTimer(h, T_FROST, 80, NULL);
             }
         }
         else if (w == T_HIDE) OnAutoHide();
@@ -29484,7 +29484,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show) {
         if (spi && cfg.memTrim) { ULONG mp = 2; spi(GetCurrentProcess(), 0 /* ProcessMemoryPriority */, &mp, sizeof mp); }
     }
     SetTimer(g_hwnd, T_FS, 250, NULL);   /* fullscreen / game watch: 4x per second is plenty */
-    if (!EcoActive()) SetTimer(g_hwnd, T_FROST, 300, NULL);   /* Slim: fast live frosted backdrop */
+    if (!EcoActive()) SetTimer(g_hwnd, T_FROST, 80, NULL);   /* Slim: fast live frosted backdrop */
     SetTimer(g_hwnd, T_SB, cfg.statusBar ? 250 : 1000, NULL);       /* poll the foreground IME state, including Shift conversion toggles */
     SetTimer(g_hwnd, T_TWARM, 1500, NULL);   /* v4.1.5: 启动 6 秒后（界面已经稳定）在后台把托盘清单备好，第一次点开就能看到全部图标 */
 
