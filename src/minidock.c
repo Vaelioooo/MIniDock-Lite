@@ -23432,7 +23432,7 @@ static const struct { int a, b; const WCHAR *na, *nb; } g_tabGrp[] = {
     { 1, 21, L"Dock栏个性化", L"图标个性化" }, { 3, 32, L"悬停与窗口缩放", L"多窗口交互" },
     { 5, 52, L"图标与项目", L"快捷键" } };
 static int TabGrp(void) { for (int i = 0; i < (int)(sizeof g_tabGrp / sizeof g_tabGrp[0]); i++) if (g_page == g_tabGrp[i].a || g_page == g_tabGrp[i].b) return i; return -1; }
-static BOOL HasTabs(void) { return !g_searching && TabGrp() >= 0; }
+static BOOL HasTabs(void) { return FALSE; }   /* Lite 2.0: no inherited nested sub-tab strip */
 
 #define SBW 232           /* expanded sidebar width (96-dpi px) */
 #define SBW_COMPACT 68    /* icon-only sidebar width (96-dpi px) */
@@ -23441,11 +23441,11 @@ static float g_sidebarAnimW = -1.f;
 static int SidebarWidth(void) { return (int)(g_sidebarAnimW >= 0.f ? g_sidebarAnimW + 0.5f : Sc(g_sidebarCollapsed ? SBW_COMPACT : SBW)); }
 #define UI_PAD 36         /* content margin left / right of the cards */
 #define NPAGE 12
-#define NENT 7
+#define NENT 3
 #define P_ABOUT 8
-static const WCHAR *g_pageName[NPAGE] = { L"通用", L"个性化", L"位置与显示", L"交互动效", L"小组件", L"图标与快捷键", L"性能", L"配置与备份", L"关于", L"右键菜单配置", L"启动台", L"状态栏" };
-/* MiniDock Slim: seven retained settings entries, including the Dock widgets page. */
-static const int g_ent[NENT] = { 0, 1, 4, 3, 5, 6, 8 };
+static const WCHAR *g_pageName[NPAGE] = { L"通用", L"外观", L"位置与显示", L"交互与性能", L"小组件", L"图标与快捷键", L"性能", L"配置与备份", L"关于", L"右键菜单配置", L"启动台", L"状态栏" };
+/* Lite 2.0 information architecture: three groups instead of seven inherited pages. */
+static const int g_ent[NENT] = { 1, 3, 8 };
 static int TabIconOf(int page) { static const int ic[NPAGE] = { 0, 1, 99, 2, 4, 3, 6, 99, 7, 5, 8, 9 }; return page >= 0 && page < NPAGE ? ic[page] : 0; }
 #define SUBBASE 20
 #define NSUB 31   /* entries of g_sub below (an initializer longer than this was silently cut, which left the last page without a parent) */
@@ -23461,62 +23461,48 @@ static const WCHAR *SubName(int p) { for (int i = 0; i < NSUB; i++) if (g_sub[i]
 /* MiniDock Slim: kept features only. Removed pages and rows stay in upstream source for easy rebasing,
    but are never exposed by the slim settings UI. */
 static BOOL SlimPageAllowed(int p) {
-    return p == 0 || p == 1 || p == 3 || p == 4 || p == 5 || p == 6 || p == P_ABOUT ||
-           p == 20 || p == 21 || p == 27 || p == 28 || p == 32 || p == 37 || p == 48 || p == 52;
+    return p == 1 || p == 3 || p == P_ABOUT;
 }
 static BOOL SlimStarts(const WCHAR *t, const WCHAR *prefix) {
     return wcsncmp(t, prefix, wcslen(prefix)) == 0;
 }
-static BOOL SlimRowAllowed(const Row *r) {
-    int p = r->page;
+static BOOL SlimRowAllowed(Row *r) {
+    int src = r->page;
     const WCHAR *t = r->label;
-    if (!SlimPageAllowed(p)) return FALSE;
-    if (!t) return TRUE;
-    if (p == 0) {
-        return !(wcsstr(t, L"系统任务栏行为") || !wcscmp(t, L"隐藏系统任务栏") ||
-                 !wcscmp(t, L"任务栏显示在屏幕顶部") || !wcscmp(t, L"打开 Windows 任务栏设置") ||
-                 wcsstr(t, L"Ctrl + 悬停临时显示任务栏") || wcsstr(t, L"系统要求：此功能仅适用于 Windows 11"));
+    if (src == 1) {
+        /* 外观：只留下日常会调的 7 项。二级个性化、分栏、倒影、台案等旧结构不再铺开。 */
+        static const WCHAR *core[] = {
+            L"尺寸", L"个性化", L"图标大小", L"图标间距", L"栏圆角",
+            L"Dock 主题", L"背景材质", L"不透明度（0 = 无背景，图标悬浮）", L"锁定 Dock 布局"
+        };
+        for (int k = 0; k < (int)(sizeof(core) / sizeof(core[0])); k++)
+            if (!wcscmp(t, core[k])) { r->page = 1; return TRUE; }
+        return FALSE;
     }
-    if (p == 1) {
-        return !(!wcscmp(t, L"Dock 分栏") || !wcscmp(t, L"立体台案") || !wcscmp(t, L"立体台案设置") ||
-                 !wcscmp(t, L"显示图标倒影") || !wcscmp(t, L"倒影设置"));
+    if (src == 3 || src == 6 || src == 52) {
+        /* 交互与性能：把原来三页的常用控制合并到一个目的地，避免用户来回找。 */
+        static const WCHAR *core[] = {
+            L"悬停", L"悬停放大图标", L"放大后大小", L"悬停高亮底板", L"按压反馈",
+            L"悬停显示名称标签", L"悬停运行中的应用显示窗口预览",
+            L"窗口缩放", L"点击运行中应用 = 最小化 / 恢复", L"启动应用时图标弹跳",
+            L"最小化 / 还原动画（飞入飞出 Dock）", L"飞入飞出动画时长", L"显示运行中指示",
+            L"性能", L"总开关", L"节能模式（关闭全部高耗能特效）",
+            L"内存释放", L"空闲时自动释放内存", L"立即释放内存",
+            L"全局快捷键", L"启用显示 / 隐藏 Dock 的全局快捷键", L"显示 / 隐藏 Dock"
+        };
+        for (int k = 0; k < (int)(sizeof(core) / sizeof(core[0])); k++)
+            if (!wcscmp(t, core[k])) { r->page = 3; return TRUE; }
+        return FALSE;
     }
-    if (p == 5) return !(!wcscmp(t, L"新建应用组") || wcsstr(t, L"新建临时周转组"));
-    if (p == 4) {
-        /* Slim's two-tier strip is fixed to HH:MM + SMTC + tray chevron. The full-version widget
-           personalisation / layout / clock-style pages do not apply to it; keep only the two
-           on/off switches and the media panel settings. */
-        return !wcscmp(t, L"时间与日期") || !wcscmp(t, L"媒体控制（SMTC）") || !wcscmp(t, L"媒体控制设置…");
+    if (src == P_ABOUT) {
+        /* Lite is an independent fork: hide upstream update/other-app promotion rows. */
+        if (!wcscmp(t, L"作者的其他软件") || SlimStarts(t, L"MiniLively") ||
+            !wcscmp(t, L"检查更新") || !wcscmp(t, L"UPDATE") ||
+            SlimStarts(t, L"每次启动时检查新版本") || SlimStarts(t, L"检查预发布版本")) return FALSE;
+        r->page = P_ABOUT;
+        return TRUE;
     }
-    if (p == 48) {
-        return !wcscmp(t, L"启用媒体控制小组件") || !wcscmp(t, L"材质") || !wcscmp(t, L"模糊程度") ||
-               !wcscmp(t, L"不透明度") || SlimStarts(t, L"面板里可以");
-    }
-    if (p == 28) return !(wcsstr(t, L"启动台") || wcsstr(t, L"勾选后会添加到 Dock：开始"));
-    if (p == 32) {
-        return !wcscmp(t, L"多窗口应用交互") || !wcscmp(t, L"同一应用打开多个文档 / 窗口时") ||
-               SlimStarts(t, L"合并显示：只显示一个应用图标");
-    }
-    if (p == 6) {
-        return !wcscmp(t, L"当前占用") || !wcscmp(t, L"内存（工作集 / 私有）") ||
-               !wcscmp(t, L"系统对象（GDI / USER / 句柄）") || !wcscmp(t, L"总开关") ||
-               !wcscmp(t, L"节能模式（关闭全部高耗能特效）") || !wcscmp(t, L"低电量自动节能") ||
-               !wcscmp(t, L"低电量阈值") || !wcscmp(t, L"内存释放") || !wcscmp(t, L"空闲时自动释放内存") ||
-               !wcscmp(t, L"空闲多久后释放") || !wcscmp(t, L"立即释放内存") ||
-               !wcscmp(t, L"高耗能功能开关") || !wcscmp(t, L"悬停窗口预览") || !wcscmp(t, L"最小化动画");
-    }
-    if (p == 52) {
-        return !wcscmp(t, L"全局快捷键") || !wcscmp(t, L"启用显示 / 隐藏 Dock 的全局快捷键") ||
-               !wcscmp(t, L"显示 / 隐藏 Dock") || SlimStarts(t, L"点击某一项后按下新的组合键即可设置");
-    }
-    if (p == P_ABOUT) {
-        /* Lite is an independent fork: hide upstream update/other-app promotion rows so
-           the update buttons can never pull an upstream MiniDock build over Lite. */
-        return !(!wcscmp(t, L"作者的其他软件") || SlimStarts(t, L"MiniLively") ||
-                 !wcscmp(t, L"检查更新") || !wcscmp(t, L"UPDATE") ||
-                 SlimStarts(t, L"每次启动时检查新版本") || SlimStarts(t, L"检查预发布版本"));
-    }
-    return TRUE;
+    return FALSE;
 }
 
 static WCHAR g_batchDir[MAX_PATH];
@@ -23772,7 +23758,7 @@ static void BuildRows(void) {
     if (!g_row) { g_nrow = 0; g_nvis = 0; return; }
     for (int i = 0; i < ROW_MAX; i++) { g_togA[i] = -1.f; g_rowHA[i] = 0.f; }   /* new rows start in their final state: no animation on page switch */
     g_nrow = 0;
-    if (!SlimPageAllowed(g_page)) g_page = 0;
+    if (!SlimPageAllowed(g_page)) g_page = g_ent[0];
     GetMon();
     g_nmonOpt = g_nmon < 1 ? 1 : (g_nmon > 8 ? 8 : g_nmon);
     /* Older builds encoded “all displays” as monitor == monitor-count. Migrate that value to
@@ -26359,7 +26345,7 @@ static void ClampScroll(void) {
 }
 
 static void SwitchPage(int p) {
-    if (!SlimPageAllowed(p)) p = 0;   /* MiniDock Slim: removed pages cannot be opened */
+    if (!SlimPageAllowed(p)) p = g_ent[0];   /* MiniDock Slim: removed pages cannot be opened */
     if (p != g_page) { g_pgA = 0.f; g_pgT0 = GetTickCount(); }   /* start the fade / slide-in */
     g_page = p;
     g_scroll = 0;
@@ -26367,7 +26353,7 @@ static void SwitchPage(int p) {
     if (p == 27) { RunMatch(); RunDarkMatch(); }
     BuildRows();
     KillTimer(g_hset, 1);
-    if (p == 6) SetTimer(g_hset, 1, 1000, NULL);
+    if (p == 3) SetTimer(g_hset, 1, 1000, NULL);
     SettingsRedraw();
 }
 
@@ -26749,7 +26735,7 @@ static void ShowSettings(int page) {
     if (H < Sc(420)) H = Sc(420);
     RECT r = { 0, 0, W, H };
     AdjustWindowRect(&r, WS_CAPTION | WS_SYSMENU | WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX, FALSE);
-    g_page = page < 0 ? 0 : page;
+    g_page = page < 0 || !SlimPageAllowed(page) ? g_ent[0] : page;
     g_scroll = 0; g_searching = FALSE; g_q[0] = 0;
     if (!g_sdc) { HDC d = GetDC(NULL); g_sdc = CreateCompatibleDC(d); ReleaseDC(NULL, d); }
     UpdateTheme();
@@ -26776,7 +26762,7 @@ static void ShowSettings(int page) {
     SetForegroundWindow(g_hset);
     SetFrostGrab();
     InvalidateRect(g_hset, NULL, FALSE);
-    if (g_page == 6) SetTimer(g_hset, 1, 1000, NULL);
+    if (g_page == 3) SetTimer(g_hset, 1, 1000, NULL);
     if(group)ScrollGroupSettings();
     /* the dock is a 常驻 accessory: opening the settings must never make it disappear */
     if (cfg.mode == 0 && g_hwnd) {
