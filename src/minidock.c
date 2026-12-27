@@ -1066,7 +1066,7 @@ static void SlimSanitizeConfig(void) {
     cfg.powerW = 0; cfg.battW = 0; cfg.imeW = 0; cfg.privW = 0;
     /* Keep one compact chevron in the Dock for the system-tray overflow / background apps. */
     cfg.trayW = 1; cfg.trayAll = 1; cfg.wDockGap = 0;
-    cfg.netW = 0; cfg.resMon = 0; cfg.ctrlCenter = 0; cfg.wxW = 0;
+    cfg.netW = 0; cfg.resMon = 0; cfg.wxW = 0;
     cfg.notifyW = 0; cfg.focusW = 0; cfg.ttW = 0; cfg.hicW = 0; cfg.calCd = 0;
     /* Slim's dock is the desktop's persistent taskbar: always visible, reserving its
        strip, and replacing the native taskbar. Running-but-unpinned apps are not
@@ -1089,11 +1089,11 @@ static void SlimSanitizeConfig(void) {
     cfg.cmSep = 0; cfg.cmBar = 0;
     /* Slim launchpad: one clean grid of local apps. No category tabs or search-engine pills. */
     cfg.lpTabs = 0; cfg.engOn = 0;
-    /* Slim retains two Dock widgets: the clock and the SMTC media widget. Enable them once
-       on the first run of this build; the marker keeps later menu/settings toggles respected. */
-    if (cfg.slimWidgets < 2) {
+    /* v2.0: restore Control Center as a core Lite widget alongside media and clock. */
+    cfg.ctrlCenter = 1;
+    if (cfg.slimWidgets < 3) {
         cfg.clock = 1; cfg.mediaW = 1;
-        cfg.slimWidgets = 2;
+        cfg.slimWidgets = 3;
     }
 }
 static void LoadConfig(void) {
@@ -6200,7 +6200,7 @@ static void DrawCC(GpGraphics *g, float x, float y, float w, float h) {
     float s = (h < w ? h : w) * 0.52f;
     if (s < 12) s = 12;
     /* v4.1.5: 同上，程序坞里的控制中心图标也不再带常驻底，只在悬停时由浮层点亮 */
-    MIcoCC(g, x + w / 2, y + h / 2, s, WFg(g_dark ? ARGBC(235, 245, 245, 250) : ARGBC(232, 30, 32, 40)));
+    MIcoCC(g, x + w / 2, y + h / 2, s, SlimInkDark() ? ARGBC(232, 30, 32, 40) : ARGBC(235, 245, 245, 250));
 }
 
 static void DrawBar(GpGraphics *G_, float bx, float by, float bw, float bh, float rad, float tx, float ty) {
@@ -7075,6 +7075,7 @@ static BOOL RenderFrame(void) {
                 g_wScr[wid].left = winX + (int)(cx0 + tx); g_wScr[wid].top = winY + (int)(cy0 + ty);
                 g_wScr[wid].right = g_wScr[wid].left + (int)cw0; g_wScr[wid].bottom = g_wScr[wid].top + (int)ch0;
                 if (wid == W_MEDIA) DrawMediaWidget(G_, cx0, cy0, cw0, ch0);
+                else if (wid == W_CC) DrawCC(G_, cx0, cy0, cw0, ch0);
                 else if (wid == W_CLOCK) DrawClockWidget(G_, cx0, cy0, cw0, ch0);
                 else if (wid == W_TRAY) DrawTray(G_, cx0, cy0, cw0, ch0);
                 else if (wid == W_NOTIFY) DrawNotify(G_, cx0, cy0, cw0, ch0);
