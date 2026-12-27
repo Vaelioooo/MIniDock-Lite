@@ -3025,7 +3025,7 @@ static BOOL WidgetOn(int id) {
 static int WgMembers(int *ids) {   /* widgets inside the group, in widget order, only the ones that are switched on */
     int n = 0;
     WidgetOrderLoad();
-    for (int k = 0; k < W_N; k++) { int id = g_widgetOrder[k]; if (id != W_GRP && (cfg.wgMask & (1 << id)) && WidgetOn(id)) ids[n++] = id; }
+    for (int k = 0; k < W_N; k++) { int id = g_widgetOrder[k]; if (id != W_GRP && id != W_CC && (cfg.wgMask & (1 << id)) && WidgetOn(id)) ids[n++] = id; }
     return n;
 }
 static void WgAdd(int id) {   /* the group takes the place of the first widget that joins it */
@@ -3074,7 +3074,7 @@ static void CalcMetrics(void) {
             if (ord < W_N && (cfg.wgMask & (1 << ord))) continue;   /* inside the widget group */
             if (ord == W_CLOCK && cfg.clock) { g_wWid[W_CLOCK] = g_clockW; g_wk[g_wn++] = W_CLOCK; }
             else if (ord == W_NOTIFY && cfg.notifyW) { g_wWid[W_NOTIFY] = (int)(M.barH * 0.92f); g_wk[g_wn++] = W_NOTIFY; }
-            else if (ord == W_CC && cfg.ctrlCenter) { g_wWid[W_CC] = (int)(M.barH * ((cfg.wideMask & (1 << W_CC)) ? 1.6f : 0.72f)); g_wk[g_wn++] = W_CC; }
+            /* Control Center now lives only in the island/popup: no Dock button. */
             else if (ord == W_RES && cfg.resMon) { g_wWid[W_RES] = (int)(M.barH * ((cfg.wideMask & (1 << W_RES)) ? 2.2f : 1.16f)); g_wk[g_wn++] = W_RES; }
             else if (ord == W_TOOL && cfg.toolW) { g_wWid[W_TOOL] = (int)(M.barH * ((cfg.wideMask & (1 << W_TOOL)) ? 1.6f : 0.72f)); g_wk[g_wn++] = W_TOOL; }
             else if (ord == W_MODE && cfg.modeW) { g_wWid[W_MODE] = (int)(M.barH * 0.72f); g_wk[g_wn++] = W_MODE; }
@@ -3576,6 +3576,7 @@ static BOOL UpdateFrostNow(void) {
     }
     BOOL ch = hs != g_fhash;
     g_fhash = hs;
+    if (ch) GlassInvalidate();
     return ch;
 }
 /* v2.9.3: when the backdrop is grabbed the window is excluded from capture for a moment (SetWindowDisplayAffinity twice). Doing that during the first seconds after
@@ -3731,7 +3732,10 @@ static BOOL UpdateFrost(void) {
        When the user peeks or summons the dock over it, though, the dock IS on screen and its glass must
        show the fullscreen content behind it - otherwise the old snapshot or a solid fallback looks opaque. */
     BOOL peekOverFull = gFsPeek && !gFsHidden && !gFsTgt;
-    if (BootQuiet() || (ForeignCoversScreen() && !peekOverFull)) { g_frostForce = FALSE; return FALSE; }
+    BOOL bq = BootQuiet(), fc = ForeignCoversScreen();
+    if (bq || (fc && gFsTgt && !peekOverFull)) {
+        g_frostForce = FALSE; return FALSE;
+    }
     /* Slim: keep the glass close to live. Capturing the small dock strip is cheap and the
        blurred content is still only re-rasterised when its hash actually changes. */
     DWORD gap = 300;
@@ -29459,6 +29463,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show) {
     ApplySettings();
     if (!cfg.sbOnly || !cfg.statusBar) DockShow();
     if (cfg.reserve && cfg.mode == 0 && !(cfg.sbOnly && cfg.statusBar)) UpdateGeometry();   /* an AppBar can only be registered after the window is visible */
+    if (cfg.bgMode == 2 && !EcoActive()) UpdateFrostForce();   /* first paint carries its glass; don't wait for T_FROST */
     RenderFrame();
     Kick();
     IslandInit();   /* Lite: the top media capsule (hidden itself while a fullscreen app is active) */

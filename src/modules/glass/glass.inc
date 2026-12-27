@@ -142,11 +142,22 @@ typedef struct GlassPlateCache {
     int sw, sh, bw, bh, dpi, lens, shine, grain, liquid;
     int qx, qy, qw, qh, qsx, qsy, qsW, qsH;
     float rad, op;
-    unsigned age;
+    unsigned age, gen;
 } GlassPlateCache;
-#define GPC_COUNT 48
+#define GPC_COUNT 10
 static GlassPlateCache g_gpc[GPC_COUNT];
 static int g_gpcNext;
+static unsigned g_gpcGen = 1;
+/* The backdrop snapshot in the cache key below is not the source bitmap: when the desktop
+   behind the panel changes, the shaded plate must be rebuilt even though its geometry stays
+   identical. Call this whenever the frosted source has been refreshed. */
+static void GlassInvalidate(void) {
+    if (++g_gpcGen == 0) g_gpcGen = 1;
+    /* Old-generation plates can never be reused. Return their memory right away instead of
+       letting stale full-window plates sit in the ring until it wraps. */
+    for (int k = 0; k < GPC_COUNT; k++) if (g_gpc[k].out) { HeapFree(GetProcessHeap(), 0, g_gpc[k].out); g_gpc[k].out = NULL; }
+    g_gpcNext = 0;
+}
 
 static BOOL GlassDraw(GpGraphics *g, const BYTE *src, int sw, int sh, float sx, float sy, float sW, float sH,
                       float x, float y, float w, float h, float rad, float op, BOOL liquid) {
@@ -171,7 +182,7 @@ static BOOL GlassDraw(GpGraphics *g, const BYTE *src, int sw, int sh, float sx, 
         if (q->out && q->bw == bw && q->bh == bh && q->sw == sw && q->sh == sh && q->dpi == dpi &&
             q->lens == lens && q->shine == shine && q->grain == grain && q->liquid == (int)liquid &&
             q->qx == qx && q->qy == qy && q->qw == qw && q->qh == qh && q->qsx == qsx && q->qsy == qsy && q->qsW == qsW && q->qsH == qsH &&
-            q->rad == rad && q->op == op && q->age < 240) { ce = q; break; }
+            q->rad == rad && q->op == op && q->gen == g_gpcGen && q->age < 240) { ce = q; break; }
     }
     if (!ce) {
         ce = &g_gpc[g_gpcNext];
@@ -181,7 +192,7 @@ static BOOL GlassDraw(GpGraphics *g, const BYTE *src, int sw, int sh, float sx, 
         GlassShade(no, bw, bh, ix - x, iy - y, ix, iy, src, sw, sh, sx, sy, sW, sH, w, h, rad, op, liquid,
                    (float)dpi / 96.f, lens, shine, grain);
         if (ce->out) HeapFree(GetProcessHeap(), 0, ce->out);
-        ce->out = no; ce->age = 0; ce->sw = sw; ce->sh = sh; ce->bw = bw; ce->bh = bh; ce->dpi = dpi; ce->lens = lens; ce->shine = shine; ce->grain = grain; ce->liquid = (int)liquid;
+        ce->out = no; ce->age = 0; ce->gen = g_gpcGen; ce->sw = sw; ce->sh = sh; ce->bw = bw; ce->bh = bh; ce->dpi = dpi; ce->lens = lens; ce->shine = shine; ce->grain = grain; ce->liquid = (int)liquid;
         ce->qx = qx; ce->qy = qy; ce->qw = qw; ce->qh = qh; ce->qsx = qsx; ce->qsy = qsy; ce->qsW = qsW; ce->qsH = qsH; ce->rad = rad; ce->op = op;
     }
     GpBitmap *bm = NULL;
