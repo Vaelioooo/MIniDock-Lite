@@ -108,7 +108,7 @@ LZ(g_lzBth, "bthprops.cpl", BluetoothSetServiceState, LzErr)
 #define BI_ALPHABITFIELDS 6
 #endif
 
-#define APPVER L"1.0.0"   /* MiniDock Lite release version */
+#define APPVER L"2.0.0"   /* MiniDock Lite release version */
 #ifdef __clang__   /* structured exception guards (llvm-mingw / clang); other compilers just run the code unguarded */
 #define MD_TRY __try
 #define MD_CATCH __except (EXCEPTION_EXECUTE_HANDLER)

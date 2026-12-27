@@ -2,7 +2,7 @@
 setlocal EnableExtensions
 cd /d "%~dp0"
 
-rem MiniDock Lite 1.0.0 x64 source build
+rem MiniDock Lite 2.0.0 x64 source build
 rem Preferred toolchain: ..\_toolchain\mingw64; PATH fallback is supported.
 set "TC=%~dp0..\_toolchain\mingw64"
 if exist "%TC%\bin\gcc.exe" set "PATH=%TC%\bin;%PATH%"
@@ -23,7 +23,7 @@ echo [1/2] compiling Windows resources...
 windres -O coff -Ires res\app.rc -o build_res.o
 if errorlevel 1 goto fail
 
-echo [2/2] compiling and linking MiniDock Lite 1.0.0 x64...
+echo [2/2] compiling and linking MiniDock Lite 2.0.0 x64...
 gcc -O3 -fms-extensions -fno-ident ^
     -fmerge-all-constants -fno-math-errno ^
     -mwindows -s -static-libgcc ^
