@@ -1092,8 +1092,9 @@ static void SlimSanitizeConfig(void) {
     cfg.lpTabs = 0; cfg.engOn = 0;
     /* Lite control centre: a small useful set, in the same quiet teal palette as Settings. */
     cfg.ccColOn = 1; cfg.ccNoTint = 0; cfg.ccDarkSep = 0;
-    cfg.ccTile = RGB(81, 109, 112);
-    cfg.ccOn = RGB(48, 143, 136);
+    /* A · mist-blue graphite: quiet slate tiles, cool blue lit cards. */
+    cfg.ccTile = RGB(72, 84, 100);
+    cfg.ccOn = RGB(82, 126, 160);
     cfg.ccText = RGB(255, 255, 255);
     cfg.ccTextOn = RGB(255, 255, 255);
     cfg.ccGlowOn = 0; cfg.ccRadius = 22;
@@ -3082,7 +3083,7 @@ static void CalcMetrics(void) {
             else if (ord == W_BATT && cfg.battW) { g_wWid[W_BATT] = (int)(M.barH * ((cfg.wideMask & (1 << W_BATT)) ? 2.15f : 0.72f)); g_wk[g_wn++] = W_BATT; }
             else if (ord == W_IME && cfg.imeW) { g_wWid[W_IME] = (int)(M.barH * 0.72f); g_wk[g_wn++] = W_IME; }
             else if (ord == W_PRIV && cfg.privW) { g_wWid[W_PRIV] = (int)(M.barH * 0.72f); g_wk[g_wn++] = W_PRIV; }
-            else if (ord == W_MEDIA && cfg.mediaW) { g_wWid[W_MEDIA] = (int)(M.barH * 3.6f); g_wk[g_wn++] = W_MEDIA; }
+            /* Media moved out of the Dock: it now lives in the top Dynamic-Island capsule. */
             else if (ord == W_WEATHER && cfg.wxW) { g_wWid[W_WEATHER] = (int)(M.barH * ((cfg.wideMask & (1 << W_WEATHER)) ? 1.9f : 0.86f)); g_wk[g_wn++] = W_WEATHER; }
             else if (ord == W_FOCUS && cfg.focusW) { g_wWid[W_FOCUS] = (int)(M.barH * 0.72f); g_wk[g_wn++] = W_FOCUS; }
             else if (ord == W_HIC && cfg.hicW) { g_wWid[W_HIC] = (int)(M.barH * 0.72f); g_wk[g_wn++] = W_HIC; }
@@ -3116,10 +3117,8 @@ static void CalcMetrics(void) {
     } else {
         for (int k = 0; k < g_wn; k++) g_ce += (float)g_wWid[g_wk[k]] + wg;
     }
-    /* Slim two-tier layout: the app icons keep the middle of the screen; the clock, tray
-       chevron and media strip sit in a narrow strip above them. */
-    g_slimTwoTier = (cfg.edge == E_BOTTOM) && g_wn > 0 && cfg.wMerge && !g_wHub && !cfg.wSide && !cfg.dockSplit && !cfg.shelf;
-    if (g_slimTwoTier) g_ce = 0;
+    /* Lite: clock, background apps and Control Center share the right end of the Dock itself. */
+    g_slimTwoTier = FALSE;
     float over = (M.Z - M.S - M.pad > 0 ? M.Z - M.S - M.pad : 0) + M.S * 0.55f + 34 + 8;
     if (!Horiz()) over += 170;
     M.overhang = over;
@@ -12137,7 +12136,8 @@ static void PopRun(const RECT *anchor, int W, int H, PopCtx *c) {
     ShowWindow(h, SW_SHOWNA);
     gMenuOpen = TRUE;
     ClosePreview();
-    SetTimer(h, 1, 50, NULL);
+    timeBeginPeriod(1);
+    SetTimer(h, 1, AnimInterval(), NULL);   /* panel live tick at the display refresh rate; liveInterval throttles idle repaints */
     SetTimer(h, 2, AnimInterval(), NULL);
     GuardStart(RectInside, &c->scr, &c->done, h);
     MSG msg;
@@ -12148,6 +12148,7 @@ static void PopRun(const RECT *anchor, int W, int H, PopCtx *c) {
     if (c->bk) DestroyWindow(c->bk);
     FrostSnapFree(&c->frost);
     DestroyWindow(h);
+    timeEndPeriod(1);
     c->window = NULL;
     if (g_popDepth > 0) g_popDepth--;
     busy = NULL;
@@ -15400,16 +15401,18 @@ static void CcLoad(CcU *u) {
     }
     /* Lite: do not re-inject the power/privacy/peripheral shortcuts that were trimmed. */
 }
-static int CcSpanAt(const CcU *u,int i){int s=u->span[i];if(CC_IS_SLIDER(u->id[i]))return (s==2||s==5)?2:4;if(s==5)return 2;if(u->id[i]==CC_ID_MEDIA&&s==1)return 2;return (s==2||s==4)?s:1;}
+static int g_ccCols;
+static int CcSpanAt(const CcU *u,int i){int s=u->span[i];if(g_ccCols==6){if(s==1||s==2)return s;return 3;}if(CC_IS_SLIDER(u->id[i]))return (s==2||s==5)?2:4;if(s==5)return 2;if(u->id[i]==CC_ID_MEDIA&&s==1)return 2;return (s==2||s==4)?s:1;}
 /* Geometry. Wide cards (span 2/4) come first, then the volume / brightness card, then the round buttons
    (span 1) four per row, then the footer. Sizes, order and the edit / drag / resize logic are unchanged:
    a tile's span decides which group it belongs to. Returns the popup height for width W. */
-static int g_ccCols=4;   /* 4 = standard panel, 8 = wide panel */
+static int g_ccCols=4;   /* 4 = standard panel, 8 = wide panel, 6 = Lite grid */
 static int CcLayoutW(CcU *u,int W){
     float x0=(float)PM+Sc(10),inner=(float)W-2*PM-Sc(20),gap=(float)Sc(8);
     float cell=(inner-gap*(g_ccCols-1))/g_ccCols,y=(float)PM+Sc(40);
     /* true grid: every card takes the first free w x h block, so small cards back-fill beside tall ones */
     int rowOf[CC_MAX],colOf[CC_MAX],rows=0;
+    float rowOff[CC_MAX*2+4]; ZeroMemory(rowOff,sizeof rowOff);
     unsigned char occ[CC_MAX*2+4]={0};
     for(int i=0;i<u->n;i++){
         int sw=CcSpanAt(u,i),sh=(u->span[i]==5)?2:1,found=0;
@@ -15427,12 +15430,15 @@ static int CcLayoutW(CcU *u,int W){
     for(int r=0;r<rows;r++){
         int cnt=0, allRound=1;
         for(int i=0;i<u->n;i++) if(rowOf[i]==r){cnt++;if(CcSpanAt(u,i)!=1)allRound=0;}
-        if(allRound&&cnt>0&&cnt<g_ccCols){int off=(g_ccCols-cnt)/2;for(int i=0;i<u->n;i++)if(rowOf[i]==r)colOf[i]+=off;}
+        if(allRound&&cnt>0&&cnt<g_ccCols){
+            if(g_ccCols==6) rowOff[r]=(float)(g_ccCols-cnt)*0.5f*(cell+gap);   /* exact centring of the round-button row */
+            else {int off=(g_ccCols-cnt)/2;for(int i=0;i<u->n;i++)if(rowOf[i]==r)colOf[i]+=off;}
+        }
     }
     float unit=(float)Sc(72);
     SetRectEmpty(&u->card);SetRectEmpty(&u->vs);SetRectEmpty(&u->bs);SetRectEmpty(&u->audioBtn);
     for(int i=0;i<u->n;i++){
-        int s=CcSpanAt(u,i);float x=x0+colOf[i]*(cell+gap),w=s*cell+(s-1)*gap,yy=y+rowOf[i]*(unit+gap),h=(u->span[i]==5)?unit*2+gap:unit;
+        int s=CcSpanAt(u,i);float x=x0+colOf[i]*(cell+gap)+rowOff[rowOf[i]],w=s*cell+(s-1)*gap,yy=y+rowOf[i]*(unit+gap),h=(u->span[i]==5)?unit*2+gap:unit;
         SetRect(&u->tile[i],(int)x,(int)yy,(int)(x+w),(int)(yy+h));
         if(CC_IS_SLIDER(u->id[i])){
             RECT sr;sr.left=(int)x+Sc(14);sr.right=(int)(x+w)-Sc(14);sr.top=(int)(yy+(h-Sc(52))/2);sr.bottom=sr.top+Sc(52);
@@ -15454,10 +15460,10 @@ static int CcLayoutW(CcU *u,int W){
     SetRect(&u->add,(int)(x0+inner*0.5f-Sc(70)),(int)fy,(int)(x0+inner*0.5f+Sc(70)),(int)(fy+Sc(38)));
     return (int)(fy+Sc(38))+PM;
 }
-static int CcWidth(void){return g_ccCols==8?Sc(720)-2*PM-Sc(12):Sc(360);}   /* same cell size in both */
+static int CcWidth(void){return g_ccCols==8?Sc(720)-2*PM-Sc(12):g_ccCols==6?Sc(520):Sc(360);}   /* same cell size in every grid */
 static float CcK(void);
 static int CcMeasureHeight(CcU *u) {
-    g_ccCols=cfg.ccWide?8:4;
+    g_ccCols=6;   /* Lite A layout: six columns, every card pair splits the row 3 + 3 */
     return CcLayoutW(u,CcWidth());
 }
 static void CcLayout(PopCtx *c, CcU *u) { CcLayoutW(u,c->W); g_ccCx=c->px+c->W/2; g_ccCy=c->py+c->H/2; }
@@ -15797,7 +15803,7 @@ static void CcDraw(PopCtx *c, GpGraphics *g) {
         else{g_ccCx=c->px+c->W/2;g_ccCy=c->py+c->H/2;}
     }
     CcU *u=(CcU*)c->u;CcRefresh(u);CcLayoutW(u,c->W);
-    c->liveInterval=(u->animKind==2)?30:160;
+    c->liveInterval=250;   /* idle: only refresh slowly, never burn frames on a static panel */
     if(u->editMode){ u->audioDown=FALSE; }   /* nothing animates while idle: repaint rarely */
     ARGB tc=AppearanceDark(cfg.widgetAppearance)?ARGBC(255,242,242,246):ARGBC(255,28,28,34);
     ARGB sub=AppearanceDark(cfg.widgetAppearance)?ARGBC(172,200,202,214):ARGBC(172,90,94,108);
@@ -15811,7 +15817,15 @@ static void CcDraw(PopCtx *c, GpGraphics *g) {
         DrawTextBox(g,tb,g_fontBold,(float)(c->W-PM)-Sc(12)-tw2,(float)PM+Sc(5),tw2+Sc(8),(float)Sc(27),tc,TRUE);
     }
     DrawTextBoxR(g,u->editMode?L"编辑中":L"",g_font,(float)PM+Sc(150),(float)PM+Sc(7),W-Sc(160),Sc(23),sub);
-    c->liveInterval=(u->bnDown&&u->bnIdx>=0)?16:40;   /* redraw faster only while a tile is bouncing */
+    {   /* adaptive pacing: smooth frames while something moves, quiet on idle */
+        DWORD nt=GetTickCount();
+        if(u->bnDown&&u->bnIdx>=0){
+            if(!u->bnUp) c->liveInterval=(nt-u->bnDown<120)?8:80;
+            else c->liveInterval=(nt-u->bnUp<430)?8:250;
+        }else if(u->activeSlider||u->dragging||u->pressActive) c->liveInterval=8;
+        else if(u->animKind==2) c->liveInterval=16;
+        else c->liveInterval=250;
+    }
     for(int i=0;i<u->n;i++){
         float bs=1.f;   /* press: shrink a little; release: spring back past 1 and settle */
         if(u->bnDown&&i==u->bnIdx&&!u->editMode&&cfg.ccBounce&&!cfg.ecoMode){
@@ -29267,6 +29281,7 @@ int WINAPI WinMain(HINSTANCE hi, HINSTANCE hp, LPSTR cmd, int show) {
     if (cfg.reserve && cfg.mode == 0 && !(cfg.sbOnly && cfg.statusBar)) UpdateGeometry();   /* an AppBar can only be registered after the window is visible */
     RenderFrame();
     Kick();
+    IslandInit();   /* Lite: the top media capsule (hidden itself while a fullscreen app is active) */
     g_booting = FALSE;
     SetTimer(g_hwnd, T_TRAYINIT, 40, NULL);
     if (g_freshIni) { cfg.welcomed = 0; SaveSettingsOnly(); }
