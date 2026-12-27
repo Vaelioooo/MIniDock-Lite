@@ -24522,9 +24522,9 @@ static void BuildRows(void) {
 static ARGB cBg, cSide, cCard, cLine, cText, cSub, cHover, cTrack;
 
 /* ---- WinUI look: one accent, one set of corner radii, and small eased animations ---- */
-#define UI_R_CARD 11     /* settings cards (v3.3.1: a touch rounder so the panels do not read as sharp boxes) */
-#define UI_R_CTRL 5      /* buttons, combo boxes, value boxes, colour swatches */
-#define UI_R_NAV 8       /* sidebar items, hovered rows (v3.3.1: rounder, matches the cards) */
+#define UI_R_CARD 22     /* generous Lite cards */
+#define UI_R_CTRL 12     /* pill-like buttons, fields and swatches */
+#define UI_R_NAV 16      /* floating sidebar pills and hover rows */
 static BOOL UiHC(void) {   /* Windows "High contrast" theme active */
     HIGHCONTRASTW hc;
     ZeroMemory(&hc, sizeof hc);
@@ -24532,9 +24532,9 @@ static BOOL UiHC(void) {   /* Windows "High contrast" theme active */
     return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof hc, &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON);
 }
 static ARGB SysArgb(int idx) { COLORREF c = GetSysColor(idx); return ARGBC(255, GetRValue(c), GetGValue(c), GetBValue(c)); }
-static ARGB UiAccent(void) { if (g_uiHC) return SysArgb(COLOR_HIGHLIGHT); return g_uiDark ? ARGBC(255, 0, 120, 212) : ARGBC(255, 0, 103, 192); }
+static ARGB UiAccent(void) { if (g_uiHC) return SysArgb(COLOR_HIGHLIGHT); return g_uiDark ? ARGBC(255, 58, 190, 171) : ARGBC(255, 12, 124, 112); }
 static ARGB UiOnAccent(void) { return g_uiHC ? SysArgb(COLOR_HIGHLIGHTTEXT) : ARGBC(255, 255, 255, 255); }
-static ARGB CtrlFill(void) { if (g_uiHC) return SysArgb(COLOR_WINDOW); return g_uiDark ? ARGBC(255, 53, 53, 56) : ARGBC(255, 252, 252, 252); }
+static ARGB CtrlFill(void) { if (g_uiHC) return SysArgb(COLOR_WINDOW); return g_uiDark ? ARGBC(255, 51, 61, 60) : ARGBC(255, 249, 252, 251); }
 /* scales the colour's own alpha, so translucent Mica overlays keep their strength */
 static ARGB WithA(ARGB c, float a) { a = a < 0.f ? 0.f : a > 1.f ? 1.f : a; return (c & 0x00FFFFFFu) | ((ARGB)(a * (float)(c >> 24) + 0.5f) << 24); }
 static ARGB LerpC(ARGB a, ARGB b, float t) {
@@ -24579,11 +24579,11 @@ static void DrawTabIcon(GpGraphics *g, int i, float x, float y, float s, ARGB c)
 static FrostSnap g_setFrost;
 static void SetFrostGrab(void);
 static void UiColors(void) {   /* Fluent / WinUI neutral palette */
-    if (g_uiDark) { cBg = ARGBC(255, 32, 32, 32); cSide = ARGBC(255, 28, 28, 29); cCard = ARGBC(255, 43, 43, 43); cLine = ARGBC(255, 62, 62, 62); cText = ARGBC(255, 250, 250, 250); cSub = ARGBC(255, 160, 160, 164); cHover = ARGBC(255, 52, 52, 52); cTrack = ARGBC(255, 128, 128, 132); }
-    else { cBg = ARGBC(255, 243, 243, 243); cSide = ARGBC(255, 238, 238, 240); cCard = ARGBC(255, 251, 251, 251); cLine = ARGBC(255, 229, 229, 229); cText = ARGBC(255, 26, 26, 26); cSub = ARGBC(255, 96, 96, 100); cHover = ARGBC(255, 245, 245, 245); cTrack = ARGBC(255, 150, 150, 154); }
+    if (g_uiDark) { cBg = ARGBC(255, 28, 32, 33); cSide = ARGBC(255, 23, 28, 29); cCard = ARGBC(255, 36, 42, 43); cLine = ARGBC(255, 54, 66, 64); cText = ARGBC(255, 244, 248, 247); cSub = ARGBC(255, 165, 181, 176); cHover = ARGBC(255, 47, 58, 56); cTrack = ARGBC(255, 115, 132, 127); }
+    else { cBg = ARGBC(255, 246, 248, 247); cSide = ARGBC(255, 236, 241, 239); cCard = ARGBC(255, 254, 255, 254); cLine = ARGBC(255, 225, 234, 231); cText = ARGBC(255, 24, 34, 32); cSub = ARGBC(255, 100, 116, 111); cHover = ARGBC(255, 239, 246, 243); cTrack = ARGBC(255, 169, 183, 177); }
     if (g_micaPaint) {   /* cards are translucent layers over the Mica backdrop */
-        if (g_uiDark) { cCard = ARGBC(15, 255, 255, 255); cLine = ARGBC(26, 255, 255, 255); cHover = ARGBC(20, 255, 255, 255); }
-        else { cCard = ARGBC(178, 255, 255, 255); cLine = ARGBC(22, 0, 0, 0); cHover = ARGBC(12, 0, 0, 0); }
+        if (g_uiDark) { cCard = ARGBC(18, 255, 255, 255); cLine = ARGBC(30, 255, 255, 255); cHover = ARGBC(22, 255, 255, 255); }
+        else { cCard = ARGBC(185, 255, 255, 255); cLine = ARGBC(26, 20, 58, 51); cHover = ARGBC(13, 12, 48, 42); }
     }
     g_uiHC = UiHC();
     if (g_uiHC) {   /* system colours only; no tints, every boundary is a solid line */
@@ -24886,7 +24886,7 @@ static void DrawExtraPick(GpGraphics *g,const Row *r,int cur) {
             FillRR(g,WithA(ac,.28f),gx,gy,gw,gh,Sc(4));
             for(int j=0;j<3;j++)FillRR(g,ac,gx+gw*(k==2?.25f:.12f+j*.27f),gy+gh*(k==2?.10f+j*.29f:.22f),k==2?gw*.50f:gw*.20f,k==2?gh*.20f:gh*.55f,Sc(2));
         }
-        if(cur==k)StrokeRR(g,ac,2.f,x-1,y-1,w+2,h+2,Sc(8));
+        if(cur==k)StrokeRR(g,ac,2.f,x-1,y-1,w+2,h+2,Sc(12));
         DrawCentered(g,labels[kind-6][k],n==6?g_fS:g_font,x-Sc(2),y+h+Sc(3),w+Sc(4),Sc(24),cur==k?ac:cText);
     }
 }
@@ -24900,7 +24900,7 @@ static void DrawPickRow(GpGraphics *g, const Row *r, int cur) {
         RectF t; PickRect(r, k, n, &t);
         float x = t.X, y = t.Y, w = t.Width, h = t.Height;
         ARGB ink = cSub, win = UiAccent();
-        FillRR(g, CtrlFill(), x, y, w, h, (float)Sc(8));
+        FillRR(g, CtrlFill(), x, y, w, h, (float)Sc(12));
         if (kind == 4) {
             if (k == 0) { FillRR(g, cLine, x + w * 0.08f, y + h * 0.1f, w * 0.84f, h * 0.8f, 4.f); for (int q = 0; q < 8; q++) FillRR(g, ink, x + w * (0.16f + 0.17f * (q % 4)), y + h * (0.22f + 0.28f * (q / 4)), w * 0.11f, w * 0.11f, 3.f); }
             else { FillRR(g, cLine, x + w * 0.26f, y + h * 0.2f, w * 0.48f, h * 0.6f, 5.f); for (int q = 0; q < 4; q++) FillRR(g, ink, x + w * (0.33f + 0.15f * (q % 3)), y + h * (0.3f + 0.22f * (q / 3)), w * 0.1f, w * 0.1f, 3.f); }
@@ -24924,7 +24924,7 @@ static void DrawPickRow(GpGraphics *g, const Row *r, int cur) {
             else if (k == 1) { FillRR(g, ink, x + w * 0.06f, by, w * 0.32f, bh, 4.f); FillRR(g, ink, x + w * 0.62f, by, w * 0.32f, bh, 4.f); }
             else for (int q = 0; q < 5; q++) FillRR(g, ink, x + w * (0.06f + 0.18f * q), by, w * 0.15f, bh, bh / 2);
         }
-        if (kind == 5 ? (k == 0 ? (r->v && *r->v) : (r->v2 && *r->v2)) : cur == k) StrokeRR(g, UiAccent(), 2.5f, x - 2, y - 2, w + 4, h + 4, (float)Sc(8));
+        if (kind == 5 ? (k == 0 ? (r->v && *r->v) : (r->v2 && *r->v2)) : cur == k) StrokeRR(g, UiAccent(), 2.5f, x - 2, y - 2, w + 4, h + 4, (float)Sc(12));
         DrawCentered(g, nm[kind - 1][k], g_font, x - Sc(10), y + h + 3, w + Sc(20), (float)Sc(22), (kind == 5 ? (k == 0 ? (r->v && *r->v) : (r->v2 && *r->v2)) : cur == k) ? UiAccent() : cText);
     }
 }
@@ -25413,8 +25413,8 @@ static void PaintSettings(HDC dc, int W, int H) {
         if (sel && !g_uiHC) pillT = iy + (ih - Sc(16)) / 2.f;
         float compactX = ix + (iw - Sc(20)) * 0.5f;
         float iconX = compactX + (ix + Sc(14) - compactX) * sidebarTextT;
-        static const ARGB navCol[10]={0xFF9B59F0,0xFF30B25A,0xFF12A4B8,0xFF0A84FF,0xFF30B25A,0xFFE5484D,0xFFFF8A1F,0xFF12A4B8,0xFF9B59F0,0xFF0A84FF};
-        ARGB pc=navCol[i]; if(!g_uiHC)FillRR(g,(pc&0x00FFFFFFu)|0x30000000u,iconX-Sc(3),iy+Sc(7),Sc(26),Sc(26),Sc(8));
+        ARGB pc = g_uiHC ? cText : (sel ? UiAccent() : (g_uiDark ? ARGBC(255, 155, 177, 171) : ARGBC(255, 91, 119, 112)));
+        if(!g_uiHC)FillRR(g,(pc&0x00FFFFFFu)|(sel ? 0x26000000u : 0x18000000u),iconX-Sc(3),iy+Sc(7),Sc(26),Sc(26),Sc(8));
         DrawTabIcon(g,TabIconOf(g_ent[i]),iconX,iy+Sc(10),Sc(20),g_uiHC?(hcSel?UiOnAccent():cText):pc);   /* v3.3.1: icons keep the text’s weight instead of the fainter sub colour, so the column reads evenly */
         if (sidebarTextT > .01f) DrawTextBox(g, g_pageName[g_ent[i]], g_font, ix + Sc(48), iy, iw - Sc(48), ih, WithA(hcSel ? UiOnAccent() : cText, sidebarTextT), TRUE);
     }
@@ -25438,7 +25438,7 @@ static void PaintSettings(HDC dc, int W, int H) {
         g_backRc.left = (int)g_x0 - 4; g_backRc.top = Sc(14); g_backRc.right = (int)(g_x0 + g_cwW * 0.6f < srchL - Sc(8) ? g_x0 + g_cwW * 0.6f : srchL - Sc(8)); g_backRc.bottom = Sc(62);
     } else {
         float chip = (float)Sc(30);
-        FillRR(g, g_uiDark ? ARGBC(255, 42, 44, 52) : ARGBC(255, 235, 238, 246), g_x0, (float)Sc(24), chip, chip, 9);
+        FillRR(g, g_uiDark ? ARGBC(255, 42, 44, 52) : ARGBC(255, 231, 241, 238), g_x0, (float)Sc(24), chip, chip, 12);
         DrawTabIcon(g, TabIconOf(ParentOf(g_page)), g_x0 + Sc(7), (float)Sc(31), Sc(16), g_uiDark ? cText : UiAccent());
         DrawTextBox(g, g_pageName[ParentOf(g_page)], g_fontTitle, g_x0 + chip + Sc(10), (float)Sc(18), LabW(g_x0 + chip + Sc(10), srchL, g_cwW * 0.5f), (float)Sc(44), cText, TRUE);
     }
@@ -25460,7 +25460,7 @@ static void PaintSettings(HDC dc, int W, int H) {
     /* search box background */
     {
         float sx = g_x0 + g_cwW - Sc(230), sy = (float)Sc(22);
-        FillRR(g, CtrlFill(), sx, sy, (float)Sc(230), (float)Sc(32), 10);
+        FillRR(g, CtrlFill(), sx, sy, (float)Sc(230), (float)Sc(32), 16);
         GpPen *p;
         GdipCreatePen1(cSub, 2.2f, 2, &p);
         float lens = (float)Sc(13), lx = sx + (float)Sc(11), ly = sy + ((float)Sc(32) - lens) / 2.f;
