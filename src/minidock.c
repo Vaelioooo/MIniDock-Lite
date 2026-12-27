@@ -995,7 +995,8 @@ static void RebuildDockFonts(void) {
     if (g_fS) { GdipDeleteFont(g_fS); g_fS = NULL; }
     if (g_fontTitle) { GdipDeleteFont(g_fontTitle); g_fontTitle = NULL; }
     if (g_fontBrand) { GdipDeleteFont(g_fontBrand); g_fontBrand = NULL; }
-    if (!g_fam && GdipCreateFontFamilyFromName(L"Microsoft YaHei UI", NULL, &g_fam) != 0) GdipGetGenericFontFamilySansSerif(&g_fam);
+    if (!g_fam && GdipCreateFontFamilyFromName(L"Noto Sans SC", NULL, &g_fam) != 0 &&
+        GdipCreateFontFamilyFromName(L"Microsoft YaHei UI", NULL, &g_fam) != 0) GdipGetGenericFontFamilySansSerif(&g_fam);
     if (g_fam) {
         GdipCreateFont(g_fam, (REAL)Sc(13), 0, 2, &g_font);
         GdipCreateFont(g_fam, (REAL)Sc(15), 1, 2, &g_fontBold);
@@ -1012,7 +1013,7 @@ static void RebuildDockFonts(void) {
             if (g_uiFont) DeleteObject(g_uiFont);
             if (g_titleFont) DeleteObject(g_titleFont);
             ncm.lfMessageFont.lfHeight = -Sc(14);
-            lstrcpyW(ncm.lfMessageFont.lfFaceName, L"Microsoft YaHei UI");
+            lstrcpyW(ncm.lfMessageFont.lfFaceName, L"Noto Sans SC");
             g_uiFont = CreateFontIndirectW(&ncm.lfMessageFont);
             ncm.lfMessageFont.lfHeight = -Sc(22);
             ncm.lfMessageFont.lfWeight = FW_SEMIBOLD;
@@ -1620,7 +1621,8 @@ static GpBitmap *LetterTile(const WCHAR *name, int cs) {
     CharUpperBuffW(ch, 1);
     GpFontFamily *fam = NULL;
     GpFont *f = NULL;
-    if (GdipCreateFontFamilyFromName(L"Microsoft YaHei UI", NULL, &fam) != 0) GdipGetGenericFontFamilySansSerif(&fam);
+    if (GdipCreateFontFamilyFromName(L"Noto Sans SC", NULL, &fam) != 0 &&
+        GdipCreateFontFamilyFromName(L"Microsoft YaHei UI", NULL, &fam) != 0) GdipGetGenericFontFamilySansSerif(&fam);
     GdipCreateFont(fam, cs * 0.5f, 1, 2, &f);
     DrawCentered(g, ch, f, 0, 0, (float)cs, (float)cs, ARGBC(255, 255, 255, 255));
     GdipDeleteFont(f);
@@ -12224,7 +12226,7 @@ static int FormRun(const WCHAR *title, FormFld *f, int n, BOOL allowDelete) {   
     HWND hw = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST | WS_EX_CONTROLPARENT, L"MDForm", title, WS_POPUP | WS_CAPTION | WS_SYSMENU,
         (mr.left + mr.right - ww) / 2, (mr.top + mr.bottom - wh) / 2, ww, wh, NULL, NULL, g_inst, NULL);
     if (!hw) return 0;
-    c.font = CreateFontW(-Sc(14), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Microsoft YaHei UI");
+    c.font = CreateFontW(-Sc(14), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Noto Sans SC");
     SetWindowLongPtrW(hw, GWLP_USERDATA, (LONG_PTR)&c);
     if (c.dark) { BOOL on = TRUE; DwmSetWindowAttribute(hw, 20, &on, sizeof on); }   /* dark title bar */
     for (int i = 0; i < n; i++) {
@@ -23495,10 +23497,10 @@ static BOOL SlimRowAllowed(Row *r) {
         return FALSE;
     }
     if (src == P_ABOUT) {
-        /* Lite is an independent fork: hide upstream update/other-app promotion rows. */
-        if (!wcscmp(t, L"作者的其他软件") || SlimStarts(t, L"MiniLively") ||
-            !wcscmp(t, L"检查更新") || !wcscmp(t, L"UPDATE") ||
-            SlimStarts(t, L"每次启动时检查新版本") || SlimStarts(t, L"检查预发布版本")) return FALSE;
+        /* Lite 2.0: About is a calm identity + maintenance page. Keep only the brand
+           card and three useful actions; backup/import/log tuning stay in config files. */
+        if (wcscmp(t, L"ABOUT") && wcscmp(t, L"打开配置文件夹") &&
+            wcscmp(t, L"导出诊断日志…") && wcscmp(t, L"恢复默认设置")) return FALSE;
         r->page = P_ABOUT;
         return TRUE;
     }
@@ -24493,7 +24495,7 @@ static void BuildRows(void) {
     RHdr(P, L"问题诊断与日志");
     RTog(P, L"开启日志收集", &cfg.logCollect, L"仅记录程序运行事件、系统状态与错误码；不记录窗口标题、文件路径、输入内容或剪贴板。关闭后停止新增日志");
     RTxt(P, L"日志保存在配置文件夹 MiniDock.log。遇到问题时开启收集、复现问题，再点击导出并上传日志。", 44);
-    RBtn2(P, L"导出诊断日志…", A_LOGEXPORT, L"清空日志…", A_LOGCLEAR);
+    RBtn(P, L"导出诊断日志…", A_LOGEXPORT);
     RHdr(P, L"全部配置");
     RBtn(P, L"导出完整配置（设置 + 图标 + 应用组）…", A_EXP0);
     RBtn(P, L"仅导出应用与图标…", A_EXP2);
@@ -25243,16 +25245,16 @@ static void PaintRow(GpGraphics *g, HDC dc, int i, int H, BOOL first) {
                 DrawCentered(g, ver, g_font, vx, y0 + Sc(22), vw, (float)Sc(26), cText);
             }
             DrawTextBox(g, L"极简、轻量、流畅的 Windows Dock，单文件免安装。", g_font, tx, y0 + Sc(58), w - (tx - x), (float)Sc(24), cSub, TRUE);
-            static const WCHAR *tg[] = { L"原生 C · Win32", L"GDI+ · DirectComposition", L"双层 Dock", L"启动台", L"毛玻璃", L"媒体控制", L"自动隐藏", L"低占用" };
+            static const WCHAR *tg[] = { L"原生 · 轻量", L"液态玻璃", L"MIT 开源" };
             float px = x, py = y0 + Sc(94), ph = (float)Sc(26), gap = (float)Sc(8);
-            for (int i = 0; i < 8; i++) {
+            for (int i = 0; i < 3; i++) {
                 float pw = TextWidth(g, tg[i], g_font) + Sc(22);
                 if (px + pw > x + w) { px = x; py += ph + gap; }   /* wrap to the next row: tags never overlap */
                 FillRR(g, WithA(cText, .08f), px, py, pw, ph, ph / 2);
                 DrawCentered(g, tg[i], g_font, px, py, pw, ph, cSub);
                 px += pw + gap;
             }
-            DrawCentered(g, L"基于 Wangcy 的 MiniDock  ·  MIT 许可证  ·  MiniDock Lite v" APPVER, g_font, g_x0, y0 + Sc(166), g_cwW, (float)Sc(22), cSub);
+            DrawCentered(g, L"基于 Wangcy 的 MiniDock  ·  MIT License", g_font, g_x0, y0 + Sc(166), g_cwW, (float)Sc(22), cSub);
         } else {
             RectF tr = { xl, r->y + Sc(6), g_cwW - Sc(36), r->h - Sc(8) };
             GpBrush *br;
@@ -25303,7 +25305,10 @@ static void PaintRow(GpGraphics *g, HDC dc, int i, int H, BOOL first) {
         static const WCHAR *pn[4] = { L"", L"占用 低", L"占用 中", L"占用 高" };
         ARGB pc = r->perf == 1 ? ARGBC(255, 52, 199, 89) : r->perf == 2 ? ARGBC(255, 255, 159, 10) : ARGBC(255, 255, 69, 58);
         float tw = TextWidth(g, r->label, g_font);
-        DrawTextBox(g, pn[r->perf], g_font, xl + tw + Sc(12), ly + Sc(1), Sc(80), lh, pc, TRUE);
+        float tgw = TextWidth(g, pn[r->perf], g_fontBold) + Sc(18);
+        float tgx = xl + tw + Sc(11);
+        FillRR(g, WithA(pc, .13f), tgx, ly + Sc(1), tgw, lh, lh / 2);
+        DrawCentered(g, pn[r->perf], g_fontBold, tgx, ly + Sc(1), tgw, lh, pc);
     }
 }
 
