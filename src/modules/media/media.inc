@@ -562,11 +562,10 @@ static void IslandPaint(HWND h, MdInfo *m, BOOL have) {
     float W = (float)g_islW, H = (float)g_islH, rad = (float)Sc(22);
     if (rad > H * 0.5f) rad = H * 0.5f;
     GdipGraphicsClear(g, 0);
-    /* Real frosted glass: the live desktop behind the island, same GlassDraw material as Dock.
-       A dark wash over it keeps the white title readable on bright wallpapers. */
+    /* Real frosted glass: the live desktop behind the island, same GlassDraw material and
+       the same tint as Dock (no extra dark wash). */
     if (cfg.bgMode == 2 && g_islFrost.gp) {
         FrostSnapPaint(g, &g_islFrost, 0.f, 0.f, W, H, rad, 1.f);
-        FillRR(g, ARGBC(g_islHover ? 92 : 112, 10, 20, 34), 0.f, 0.f, W, H, rad);
     } else {
         /* fallback when frosted backdrop is unavailable/disabled */
         PointF gp1 = { W * 0.5f, 0.f }, gp2 = { W * 0.5f, H };
