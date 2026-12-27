@@ -7382,7 +7382,7 @@ static int AnimInterval(void) {
     }
     if (hz < 30 || hz > 1000) hz = 60;
     int ms = 1000 / hz;
-    if (ms < 8) ms = 8;   /* ~125 fps is smooth; shorter periods only burn CPU */
+    if (ms < 6) ms = 6;   /* ~166 fps ceiling: let 165Hz panels reach their native pace */
     if (ms > 22) ms = 22;
     return ms;
 }
