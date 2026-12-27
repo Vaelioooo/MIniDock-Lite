@@ -24,7 +24,7 @@ windres -O coff -Ires res\app.rc -o build_res.o
 if errorlevel 1 goto fail
 
 echo [2/2] compiling and linking MiniDock Lite 2.0.0 x64...
-gcc -Os -fms-extensions -fno-ident ^
+gcc -Oz -fms-extensions -fno-ident -ffunction-sections ^
     -fmerge-all-constants -fno-math-errno ^
     -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-stack-protector ^
     -mwindows -s -static-libgcc ^
