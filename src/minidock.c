@@ -6649,7 +6649,7 @@ static int ClockLines(ClkLine *L) {
     GetLocalTime(&st);
     /* Slim: keep only the 24-hour time; no date, weekday, countdown or seconds. */
     wsprintfW(L[0].t, L"%02d:%02d", st.wHour, st.wMinute);
-    L[0].grp = 1;
+    L[0].grp = 0;   /* the time is the primary line: full-strength white in the bold face */
     return 1;
 }
 
@@ -6776,6 +6776,19 @@ static void DrawWBar(GpGraphics *G_, float bx, float by, float bw, float bh, flo
     DrawBar(G_, bx, by, bw, bh, rad, tx, ty);
     cfg.opacity = keep;
 }
+static void DrawClockDigits(GpGraphics *G_, const WCHAR *s, GpFont *f, float cx0, float cy0, float cw0, float ch0, ARGB col) {
+    /* tabular digits: every numeral gets the widest glyph's slot so the minute never jitters */
+    float dw = 0.f, colon = 0.f;
+    for (WCHAR c = L'0'; c <= L'9'; c++) { WCHAR t[2] = { c, 0 }; float w = TextWidth(G_, t, f); if (w > dw) dw = w; }
+    colon = TextWidth(G_, L":", f); if (colon < dw * 0.55f) colon = dw * 0.55f;
+    float total = 0.f; for (const WCHAR *p = s; *p; p++) total += (*p == L':' ? colon : dw);
+    float x = cx0 + (cw0 - total) * 0.5f;
+    for (const WCHAR *p = s; *p; p++) {
+        WCHAR t[2] = { *p, 0 }; float sw = (*p == L':' ? colon : dw);
+        if (*p != L' ') DrawCentered(G_, t, f, x, cy0, sw, ch0, col);
+        x += sw;
+    }
+}
 static void DrawClockWidget(GpGraphics *G_, float cx0, float cy0, float cw0, float ch0) {
     ClkLine L[4];
     int nl = ClockLines(L);
@@ -6787,7 +6800,8 @@ static void DrawClockWidget(GpGraphics *G_, float cx0, float cy0, float cw0, flo
     for (int k = 0; k < nl; k++) {
         BOOL tl = L[k].grp == 0;
         GpFont *f = tl ? (Horiz() ? (cfg.clockBoldT ? g_fontBold : g_fTR) : (cfg.clockBoldT ? g_fDB : g_fDR)) : (cfg.clockBoldD ? g_fDB : g_fDR);
-        DrawCentered(G_, L[k].t, f, cx0, cy0 + 4 + k * lh, cw0, lh, tl ? tc : tc2);
+        if (tl && nl == 1 && lstrlenW(L[k].t) == 5 && L[k].t[2] == L':') DrawClockDigits(G_, L[k].t, f, cx0, cy0 + 4 + k * lh, cw0, lh, tc);
+        else DrawCentered(G_, L[k].t, f, cx0, cy0 + 4 + k * lh, cw0, lh, tl ? tc : tc2);
         if (k > 0 && L[k].grp != L[k - 1].grp) {   /* thin divider between the time half and the date half */
             GpPen *lp;
             GdipCreatePen1(inkDark ? ARGBC(95, 60, 60, 70) : ARGBC(90, 255, 255, 255), 1.f, 2, &lp);
@@ -12007,6 +12021,7 @@ typedef struct PopCtx {
     RECT scr, anchor;
     HWND bk, window;
     BOOL own; int mFrost, mBlur, mOp;   /* own material (frost / solid, blur, opacity) instead of the shared pop-up one */
+    BOOL dockLook;                 /* draw in the Dock's own glass / gradient theme instead of the settings look */
     BOOL live;                     /* periodically refreshes dynamic popup content */
     DWORD liveTick;
     int liveInterval;              /* optional throttle; zero keeps the legacy 50 ms cadence */
@@ -12026,6 +12041,19 @@ static float PopBlurOp(void) { return PopBlurOpV(cfg.sbPopBlur); }
 static void PopPaint(PopCtx *c, HWND h) {
     GpGraphics *g = c->cv.g;
     GdipGraphicsClear(g, 0);
+    if (c->dockLook) {   /* the Control Center now wears the same blue glass as the Dock */
+        float bx = PM + 1.f, by = PM + 1.f, bw = (float)(c->W - 2 * PM) - 2.f, bh = (float)(c->H - 2 * PM) - 2.f, rad = 22.f;
+        FillRR(g, ARGBC(4, 0, 0, 0), bx, by, bw, bh, rad);   /* layered windows pass clicks only where alpha > 0 */
+        if (cfg.bgMode == 2 && cfg.opacity > 0 && !EcoActive() && c->frost.gp) FrostSnapPaint(g, &c->frost, bx, by, bw, bh, rad, 1.f);
+        else { float op = cfg.opacity / 100.f; if (op <= 0.f) op = 0.94f; DrawGrad(g, bx, by, bw, bh, rad, op); }
+        ARGB bc = cfg.borderColor >= 0 ? ARGBC(230, GetRValue(cfg.borderColor), GetGValue(cfg.borderColor), GetBValue(cfg.borderColor))
+                                       : (g_dark ? ARGBC(120, 255, 255, 255) : ARGBC(95, 0, 0, 0));
+        float bwid = (float)(cfg.borderWidth < 1 ? 1 : Pxs(cfg.borderWidth));
+        StrokeRR(g, bc, bwid, bx, by, bw, bh, rad);
+        if (c->draw) c->draw(c, g);
+        CanvasPresentA(&c->cv, h, c->px, c->py + c->dy, c->alpha);
+        return;
+    }
     BOOL frost = (c->own ? c->mFrost : cfg.sbPopFrost) && !EcoActive() && c->frost.gp != NULL;   /* same switch that decides whether the snapshot is taken: dock and status bar pop-ups stay in sync */
     if (frost) FrostSnapPaint(g, &c->frost, PM, PM, (float)(c->W - 2 * PM), (float)(c->H - 2 * PM), 22.f, c->frost.lg ? 1.f : c->own ? PopBlurOpV(c->mBlur) : PopBlurOp());
     int gpv = c->own ? c->mOp : cfg.popOp;
@@ -12104,7 +12132,12 @@ static BOOL PopResize(PopCtx *c, int W, int H) {
     c->scr.left = c->px + PM; c->scr.top = c->py + PM;
     c->scr.right = c->px + W - PM; c->scr.bottom = c->py + H - PM;
     FrostSnapFree(&c->frost);
-    if ((c->own ? c->mFrost : cfg.sbPopFrost) && !EcoActive()) { g_glSurf = c->own ? GS_MEDIA : GS_POP; FrostGrabPct(&c->frost, &c->scr, c->own ? c->mBlur : cfg.sbPopBlur); g_glSurf = GS_NONE; }
+    if (c->dockLook ? (cfg.bgMode == 2 && cfg.opacity > 0 && !EcoActive())
+                    : ((c->own ? c->mFrost : cfg.sbPopFrost) && !EcoActive())) {
+        g_glSurf = c->dockLook ? GS_DOCK : c->own ? GS_MEDIA : GS_POP;
+        FrostGrabPct(&c->frost, &c->scr, c->dockLook ? cfg.blur : c->own ? c->mBlur : cfg.sbPopBlur);
+        g_glSurf = GS_NONE;
+    }
     SetWindowPos(c->window, NULL, c->px, c->py, W, H, SWP_NOACTIVATE | SWP_NOZORDER);
     CanvasFree(&old);
     PopPaint(c, c->window);
@@ -12130,7 +12163,12 @@ static void PopRun(const RECT *anchor, int W, int H, PopCtx *c) {
     busy = h; c->window = h; g_popDepth++;
     SetWindowLongPtrW(h, GWLP_USERDATA, (LONG_PTR)c);
     c->scr.left = c->px + PM; c->scr.top = c->py + PM; c->scr.right = c->px + W - PM; c->scr.bottom = c->py + H - PM;
-    if ((c->own ? c->mFrost : cfg.sbPopFrost) && !EcoActive()) { g_glSurf = c->own ? GS_MEDIA : GS_POP; FrostGrabPct(&c->frost, &c->scr, c->own ? c->mBlur : cfg.sbPopBlur); g_glSurf = GS_NONE; }
+    if (c->dockLook ? (cfg.bgMode == 2 && cfg.opacity > 0 && !EcoActive())
+                    : ((c->own ? c->mFrost : cfg.sbPopFrost) && !EcoActive())) {
+        g_glSurf = c->dockLook ? GS_DOCK : c->own ? GS_MEDIA : GS_POP;
+        FrostGrabPct(&c->frost, &c->scr, c->dockLook ? cfg.blur : c->own ? c->mBlur : cfg.sbPopBlur);
+        g_glSurf = GS_NONE;
+    }
     c->alpha = 0; c->dy = 18 * (cfg.edge == E_TOP ? -1 : 1); c->t0 = GetTickCount();
     PopPaint(c, h);
     ShowWindow(h, SW_SHOWNA);
@@ -13360,6 +13398,11 @@ typedef struct {
     RECT animGhostRect;
     RECT tile[CC_MAX], minus[CC_MAX], chev[CC_MAX], vs, bs, card, battery, edit, gear, add, audioBtn;
     BOOL audioDown;
+    /* compact media card inside the Control Center (the old separate popup is no longer opened) */
+    BOOL showMedia, mediaDown, mediaDrag;
+    int mediaHover;              /* 0 none, 1 previous, 2 play/pause, 3 next, 4 progress */
+    float mediaSeek;
+    RECT mediaCard, mediaCover, mediaPrev, mediaPlay, mediaNext, mediaProg;
     int activeSlider; /* 0 none, 1 volume, 2 brightness */
     CcCust *cust; int ncust;   /* definitions of the custom tiles in this layout (heap, freed with the popup) */
     int dlgReq, dlgId;         /* 1 = add a custom tile, 2 = edit tile dlgId: the dialog runs after the popup has closed */
@@ -13367,6 +13410,12 @@ typedef struct {
     int after;                 /* 1 = Wi-Fi panel, 2 = Bluetooth panel: opened once the control centre has closed */
     int runWhich;              /* v3.3.1: 1 = screenshot tool, 2 = recording tool: launched once the popup has closed */
 } CcU;
+
+static BOOL CcDockMediaVisible(void);
+static void CcMediaCardDraw(PopCtx *c, GpGraphics *g, CcU *u);
+static BOOL CcDockMediaDown(PopCtx *c, int x, int y);
+static BOOL CcDockMediaMove(PopCtx *c, int x, int y);
+static BOOL CcDockMediaUp(PopCtx *c, int x, int y);
 
 static int g_ccVol = 50;
 static int g_ccBri = -1;
@@ -15410,6 +15459,20 @@ static int g_ccCols=4;   /* 4 = standard panel, 8 = wide panel, 6 = Lite grid */
 static int CcLayoutW(CcU *u,int W){
     float x0=(float)PM+Sc(10),inner=(float)W-2*PM-Sc(20),gap=(float)Sc(8);
     float cell=(inner-gap*(g_ccCols-1))/g_ccCols,y=(float)PM+Sc(40);
+    SetRectEmpty(&u->mediaCard);SetRectEmpty(&u->mediaCover);SetRectEmpty(&u->mediaPrev);SetRectEmpty(&u->mediaPlay);SetRectEmpty(&u->mediaNext);SetRectEmpty(&u->mediaProg);
+    if(u->showMedia&&g_ccCols==6&&!u->editMode){
+        float mh=(float)Sc(92),mh2=(float)Sc(60),mp=(float)Sc(16);
+        int ml=(int)x0,mt=(int)y,mr=(int)(x0+inner);
+        SetRect(&u->mediaCard,ml,mt,mr,mt+(int)mh);
+        SetRect(&u->mediaCover,ml+Sc(12),mt+(int)((mh-mh2)*0.5f),ml+Sc(12)+(int)mh2,mt+(int)((mh-mh2)*0.5f)+(int)mh2);
+        int pcx=mr-Sc(74),pcy=mt+Sc(34);
+        SetRect(&u->mediaPrev,pcx-Sc(46)-Sc(18),pcy-Sc(18),pcx-Sc(46)+Sc(18),pcy+Sc(18));
+        SetRect(&u->mediaPlay,pcx-Sc(19),pcy-Sc(19),pcx+Sc(19),pcy+Sc(19));
+        SetRect(&u->mediaNext,pcx+Sc(46)-Sc(18),pcy-Sc(18),pcx+Sc(46)+Sc(18),pcy+Sc(18));
+        int px=u->mediaCover.right+Sc(14),pr=mr-Sc(20),py=mt+Sc(60);
+        SetRect(&u->mediaProg,px-Sc(6),py-Sc(8),pr+Sc(6),py+Sc(30));
+        y+=mh+gap;
+    }
     /* true grid: every card takes the first free w x h block, so small cards back-fill beside tall ones */
     int rowOf[CC_MAX],colOf[CC_MAX],rows=0;
     float rowOff[CC_MAX*2+4]; ZeroMemory(rowOff,sizeof rowOff);
@@ -15708,20 +15771,22 @@ static int CcGlyphFor(int id) {
 
 static void CcDrawTile(PopCtx *c,GpGraphics *g,CcU *u,int i,ARGB tc){
     int ins=Sc(14)+CcRad()/3;   /* text keeps clear of the rounded corners, whatever the radius */
-    (void)c;
+    BOOL dock=c&&c->dockLook;
     RECT r=u->tile[i];int id=u->id[i];
     if(id==CC_ID_MEDIA){CcMediaDraw(g,u->tile[i],CcSlate(),CcUserCol(CcPick(cfg.ccText,cfg.ccTextD),ARGBC(255,255,255,255)));
         if(u->editMode)goto badge;return;}
     BOOL on=CcTileOn(u,id),card=CcSpanAt(u,i)>=2;
     BOOL moving=u->dragging&&(u->dragSrc==i||u->dragDst==i);
     /* v3.3.1: 点亮时整块卡片着色（iOS 控制中心那样），不再只亮图标或图标外圈 */
-    ARGB fill=moving?ARGBC(170,89,110,125):CcSlate();
+    ARGB fill=moving?ARGBC(170,89,110,125):(dock?ARGBC(128,86,108,136):CcSlate());
     BOOL nt=cfg.ccNoTint&&!card&&!moving;   /* untinted round button: dark glass when off, a light disc with a dark glyph when on */
     if(nt)fill=on?ARGBC(244,236,239,247):ARGBC(AppearanceDark(cfg.widgetAppearance)?150:140,22,26,44);
     /* v4.1.2: 不着色模式点亮就是一块白卡（不再借用主题色），字和图标统一用蓝色 */
-    if(on&&!moving)fill=cfg.ccNoTint?(card?ARGBC(246,255,255,255):ARGBC(244,236,239,247)):CcAccentOn();
+    if(dock){if(on&&!moving)fill=ARGBC(255,82,126,160);if(moving)fill=ARGBC(170,114,152,184);}
+    else if(on&&!moving)fill=cfg.ccNoTint?(card?ARGBC(246,255,255,255):ARGBC(244,236,239,247)):CcAccentOn();
     ARGB fg=CcUserCol(on?CcPick(cfg.ccTextOn,cfg.ccTextOnD):CcPick(cfg.ccText,cfg.ccTextD),ARGBC(255,255,255,255));
     if(cfg.ccNoTint){fg=(on&&!card)?ARGBC(255,38,52,96):(on?ARGBC(255,10,132,255):ARGBC(255,255,255,255));}   /* untinted: fixed colours; a lit card is white, so its glyph goes blue */
+    if(dock)fg=(on&&!moving)?ARGBC(255,255,255,255):tc;
     float x=(float)r.left,y=(float)r.top,w=(float)(r.right-r.left),h=(float)(r.bottom-r.top);
     if(CC_IS_SLIDER(id))return;   /* drawn by CcDraw */
     CcCust *cu=id>=CC_CUSTOM_BASE?CcFind(u,id):NULL;
@@ -15805,8 +15870,9 @@ static void CcDraw(PopCtx *c, GpGraphics *g) {
     CcU *u=(CcU*)c->u;CcRefresh(u);CcLayoutW(u,c->W);
     c->liveInterval=250;   /* idle: only refresh slowly, never burn frames on a static panel */
     if(u->editMode){ u->audioDown=FALSE; }   /* nothing animates while idle: repaint rarely */
-    ARGB tc=AppearanceDark(cfg.widgetAppearance)?ARGBC(255,242,242,246):ARGBC(255,28,28,34);
-    ARGB sub=AppearanceDark(cfg.widgetAppearance)?ARGBC(172,200,202,214):ARGBC(172,90,94,108);
+    BOOL dk=c->dockLook||AppearanceDark(cfg.widgetAppearance);
+    ARGB tc=dk?ARGBC(255,242,242,246):ARGBC(255,28,28,34);
+    ARGB sub=dk?ARGBC(172,200,202,214):ARGBC(172,90,94,108);
     float W=(float)c->W-2*PM;
     DrawTextBox(g,L"控制中心",g_fontBold,(float)PM+Sc(12),(float)PM+Sc(5),Sc(150),Sc(27),tc,TRUE);
     if(g_ccCols==8&&!u->editMode){   /* the wide panel has room for the clock */
@@ -15817,12 +15883,13 @@ static void CcDraw(PopCtx *c, GpGraphics *g) {
         DrawTextBox(g,tb,g_fontBold,(float)(c->W-PM)-Sc(12)-tw2,(float)PM+Sc(5),tw2+Sc(8),(float)Sc(27),tc,TRUE);
     }
     DrawTextBoxR(g,u->editMode?L"编辑中":L"",g_font,(float)PM+Sc(150),(float)PM+Sc(7),W-Sc(160),Sc(23),sub);
+    if(u->showMedia) CcMediaCardDraw(c,g,u);
     {   /* adaptive pacing: smooth frames while something moves, quiet on idle */
         DWORD nt=GetTickCount();
         if(u->bnDown&&u->bnIdx>=0){
             if(!u->bnUp) c->liveInterval=(nt-u->bnDown<120)?8:80;
             else c->liveInterval=(nt-u->bnUp<430)?8:250;
-        }else if(u->activeSlider||u->dragging||u->pressActive) c->liveInterval=8;
+        }else if(u->activeSlider||u->dragging||u->pressActive||u->mediaDrag) c->liveInterval=8;
         else if(u->animKind==2) c->liveInterval=16;
         else c->liveInterval=250;
     }
@@ -15861,9 +15928,10 @@ static void CcDraw(PopCtx *c, GpGraphics *g) {
                 RECT both;UnionRect(&both,&sf,&br);sf=both;stacked=1;
             }
         }
-        if(!IsRectEmpty(&sf)){FillRR(g,CcSliderBg(),(float)sf.left,(float)sf.top,(float)(sf.right-sf.left),(float)(sf.bottom-sf.top),(float)CcRad());
-            if(!stacked&&hasB&&!IsRectEmpty(&br))FillRR(g,CcSliderBg(),(float)br.left,(float)br.top,(float)(br.right-br.left),(float)(br.bottom-br.top),(float)CcRad());}
-        else if(hasB&&!IsRectEmpty(&br))FillRR(g,CcSliderBg(),(float)br.left,(float)br.top,(float)(br.right-br.left),(float)(br.bottom-br.top),(float)CcRad());
+        ARGB sbg=c->dockLook?ARGBC(128,86,108,136):CcSliderBg();
+        if(!IsRectEmpty(&sf)){FillRR(g,sbg,(float)sf.left,(float)sf.top,(float)(sf.right-sf.left),(float)(sf.bottom-sf.top),(float)CcRad());
+            if(!stacked&&hasB&&!IsRectEmpty(&br))FillRR(g,sbg,(float)br.left,(float)br.top,(float)(br.right-br.left),(float)(br.bottom-br.top),(float)CcRad());}
+        else if(hasB&&!IsRectEmpty(&br))FillRR(g,sbg,(float)br.left,(float)br.top,(float)(br.right-br.left),(float)(br.bottom-br.top),(float)CcRad());
         if(hasB)CcSlider(g,&u->bs,u->bri,9,L"亮度");
     }
     if(!IsRectEmpty(&u->card)){
@@ -15904,6 +15972,7 @@ static void CcDraw(PopCtx *c, GpGraphics *g) {
 static void CcMove(PopCtx *c,int x,int y);
 static void CcDown(PopCtx *c,int x,int y){
     CcU *u=(CcU*)c->u;u->pressActive=FALSE;u->pressIdx=-1;u->dragging=FALSE;
+    if(!u->editMode&&CcDockMediaDown(c,x,y)){u->bnIdx=-1;return;}
     POINT p={x,y};
     if(!u->editMode&&PtInRect(&u->audioBtn,p)){u->audioDown=TRUE;return;}
     if(!u->editMode&&PtInRect(&u->vs,p)){u->activeSlider=1;CcMove(c,x,y);return;}
@@ -15914,6 +15983,7 @@ static void CcDown(PopCtx *c,int x,int y){
 static void CcMove(PopCtx *c,int x,int y){
     CcU *u=(CcU*)c->u;u->hover=-1;
     if(u->audioDown)return;
+    if(!u->editMode&&CcDockMediaMove(c,x,y))return;
     for(int i=0;i<u->n;i++)if(PtInRect(&u->tile[i],(POINT){x,y})){u->hover=i;break;}
     if(u->pressActive&&u->editMode&&u->pressIdx>=0){
         if(!u->dragging&&GetTickCount()-u->pressTick>300&&(abs(x-u->pressPX)+abs(y-u->pressPY))>Sc(5))u->dragging=TRUE;
@@ -16034,6 +16104,7 @@ static void CcRightUp(PopCtx *c,int x,int y){
 static void CcUp(PopCtx *c,int x,int y){
     CcU *u=(CcU*)c->u;POINT p={x,y};
     if(u->bnIdx>=0&&!u->bnUp)u->bnUp=GetTickCount()|1;
+    if((u->mediaDown||u->mediaDrag)&&CcDockMediaUp(c,x,y))return;
     if(u->audioDown){u->audioDown=FALSE;if(PtInRect(&u->audioBtn,p))CcAudioMenu(u,c);return;}
     if(u->activeSlider){if(u->activeSlider==2&&u->bri<0&&g_briState==3){OpenSettingsPage(L"ms-settings:display");c->done=1;}u->activeSlider=0;u->pressActive=FALSE;return;}
     if(u->dragging){
@@ -16842,23 +16913,25 @@ static void CcUpS(PopCtx*c,int x,int y){float k=CcK();CcUp(c,(int)(x/k),(int)(y/
 static void CcRightUpS(PopCtx*c,int x,int y){float k=CcK();CcRightUp(c,(int)(x/k),(int)(y/k));}
 
 static void ShowAudioPopup(void);
-static void CcShowOnce(BOOL first, BOOL *again) {
+static void CcShowOnce(BOOL first, BOOL *again, const RECT *anchor) {
     g_ccUiTid = GetCurrentThreadId();
     if (first && GetTickCount() - g_popupClosedTick < 350) return;
     CcU *u=(CcU*)HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(CcU));
     PopCtx *c=(PopCtx*)HeapAlloc(GetProcessHeap(),HEAP_ZERO_MEMORY,sizeof(PopCtx));
     if(!u||!c){if(u)HeapFree(GetProcessHeap(),0,u);if(c)HeapFree(GetProcessHeap(),0,c);return;}
     u->hover=-1;u->pressIdx=-1;u->wired=CcEthUp();CcLoad(u);CcToolsLoad();
+    u->showMedia=CcDockMediaVisible();
     if(g_ccReopenEdit){u->editMode=TRUE;g_ccReopenEdit=FALSE;}
     {   /* brightness follows the display the control centre opens on; a different display means a fresh probe */
-        POINT bp={(g_wScr[W_CC].left+g_wScr[W_CC].right)/2,(g_wScr[W_CC].top+g_wScr[W_CC].bottom)/2};
+        const RECT *ar=anchor?anchor:&g_wScr[W_CC];
+        POINT bp={(ar->left+ar->right)/2,(ar->top+ar->bottom)/2};
         HMONITOR bm=MonitorFromPoint(bp,MONITOR_DEFAULTTOPRIMARY);
         if(bm!=g_briMon){g_briMon=bm;if(!g_briWorker){g_briState=0;g_briCur=-1;}}
     }
     u->vol=CcVolGet();if(u->vol<0)u->vol=g_ccVol;u->bri=CcBriGet();if(u->bri<0)u->bri=g_ccBri;
     u->mute=CcMuteGet();u->energy=CcEnergyIsSaver();u->refreshTick=0;
-    c->u=u;c->draw=CcDrawS;c->dn=CcDownS;c->mv=CcMoveS;c->up=CcUpS;c->rup=CcRightUpS;c->live=TRUE;c->liveInterval=40;
-    int h=CcMeasureHeight(u);float k=CcK();PopRun(&g_wScr[W_CC],(int)(CcWidth()*k),(int)(h*k),c);
+    c->u=u;c->dockLook=TRUE;c->draw=CcDrawS;c->dn=CcDownS;c->mv=CcMoveS;c->up=CcUpS;c->rup=CcRightUpS;c->live=TRUE;c->liveInterval=40;
+    int h=CcMeasureHeight(u);float k=CcK();PopRun(anchor?anchor:&g_wScr[W_CC],(int)(CcWidth()*k),(int)(h*k),c);
     g_ccBri=u->bri;
     BOOL record=u->recordPending;
     int runWhich=u->runWhich;
@@ -16893,9 +16966,15 @@ static void CcShowOnce(BOOL first, BOOL *again) {
     }
     if(edit)HeapFree(GetProcessHeap(),0,edit);
 }
-static void ShowCtrlCenter(void) {
+static void ShowCtrlCenterAnchored(const RECT *anchor) {
     BOOL again=FALSE,first=TRUE;
-    do{again=FALSE;CcShowOnce(first,&again);first=FALSE;}while(again);
+    do{again=FALSE;CcShowOnce(first,&again,anchor);first=FALSE;}while(again);
+}
+static void ShowCtrlCenter(void) {
+    /* opened from the Dock: sit fully above the Dock window instead of hanging over its icons */
+    RECT a = g_wScr[W_CC], wr;
+    if (g_hwnd && GetWindowRect(g_hwnd, &wr)) { a.top = wr.top; a.bottom = wr.top; }
+    ShowCtrlCenterAnchored(&a);
 }
 
 typedef struct { int hover; RECT r[4]; } PowerU;   /* rows in display order: 0 shut down, 1 restart, 2 sleep, 3 lock */
@@ -18439,6 +18518,107 @@ static void BattModeRow(GpGraphics *g, RECT *out, float x, float y, float w, con
     DrawTextBox(g, label, on ? g_fontBold : g_font, x + dc + Sc(12), y + (Sc(34) - Sc(24)) / 2, w - dc - Sc(12), (float)Sc(24), on ? tc : sub, TRUE);
 }
 #include "modules/media/media.inc"
+/* ---- compact media controls inside the Control Center (replaces the old separate media popup) ---- */
+static BOOL CcDockMediaVisible(void) {
+    if (!cfg.mediaW) return FALSE;
+    MdEnsure();
+    MdInfo m;
+    if (!MdSnap(&m)) return FALSE;
+    return m.title[0] != 0 || m.status == 4 || m.status == 5;
+}
+static void CcMediaSeekAt(CcU *u, int x) {
+    RECT r = u->mediaProg;
+    float l = (float)r.left + Sc(6), w = (float)(r.right - r.left) - Sc(12);
+    if (w < 1.f) w = 1.f;
+    float f = (x - l) / w;
+    if (f < 0.f) f = 0.f; if (f > 1.f) f = 1.f;
+    u->mediaSeek = f; u->mediaHover = 4;
+}
+static BOOL CcDockMediaDown(PopCtx *c, int x, int y) {
+    CcU *u = (CcU *)c->u;
+    if (!u->showMedia || u->editMode) return FALSE;
+    POINT p = { x, y };
+    if (!PtInRect(&u->mediaCard, p)) return FALSE;
+    u->mediaDown = TRUE;
+    if (PtInRect(&u->mediaProg, p)) {
+        MdInfo m;
+        if (MdSnap(&m) && m.dur > 0) { u->mediaDrag = TRUE; u->mediaDown = FALSE; CcMediaSeekAt(u, x); }
+    }
+    return TRUE;
+}
+static BOOL CcDockMediaMove(PopCtx *c, int x, int y) {
+    CcU *u = (CcU *)c->u;
+    if (!u->showMedia || u->editMode) return FALSE;
+    if (u->mediaDrag) { CcMediaSeekAt(u, x); return TRUE; }
+    POINT p = { x, y };
+    int h = 0;
+    if (PtInRect(&u->mediaPrev, p)) h = 1;
+    else if (PtInRect(&u->mediaPlay, p)) h = 2;
+    else if (PtInRect(&u->mediaNext, p)) h = 3;
+    else if (PtInRect(&u->mediaProg, p)) h = 4;
+    if (h) { u->mediaHover = h; return TRUE; }
+    if (u->mediaHover) { u->mediaHover = 0; return TRUE; }
+    return FALSE;
+}
+static BOOL CcDockMediaUp(PopCtx *c, int x, int y) {
+    CcU *u = (CcU *)c->u;
+    if (!u->showMedia || u->editMode) return FALSE;
+    BOOL wasDrag = u->mediaDrag, wasDown = u->mediaDown;
+    u->mediaDrag = FALSE; u->mediaDown = FALSE;
+    if (wasDrag) {
+        MdInfo m;
+        if (MdSnap(&m)) MdCmd(MDC_SEEK, (LONGLONG)(u->mediaSeek * (double)m.dur));
+        return TRUE;
+    }
+    if (!wasDown) return FALSE;
+    POINT p = { x, y };
+    if (PtInRect(&u->mediaPrev, p)) MdCmd(MDC_PREV, 0);
+    else if (PtInRect(&u->mediaPlay, p)) MdCmd(MDC_TOGGLE, 0);
+    else if (PtInRect(&u->mediaNext, p)) MdCmd(MDC_NEXT, 0);
+    return TRUE;
+}
+static void CcMediaCardDraw(PopCtx *c, GpGraphics *g, CcU *u) {
+    if (!u->showMedia || IsRectEmpty(&u->mediaCard)) return;
+    MdInfo m; BOOL have = MdSnap(&m); if (!have) ZeroMemory(&m, sizeof m);
+    RECT T = u->mediaCard;
+    float x = (float)T.left, y = (float)T.top, w = (float)(T.right - T.left), h = (float)(T.bottom - T.top);
+    ARGB accent = CcAccent(), text = ARGBC(255, 246, 248, 252), sub = ARGBC(190, 206, 216, 230), ctrl = ARGBC(220, 236, 244, 252);
+    FillRR(g, ARGBC(128, 86, 108, 136), x, y, w, h, (float)Sc(20));
+    StrokeRR(g, ARGBC(30, 255, 255, 255), 1.f, x + 0.5f, y + 0.5f, w - 1.f, h - 1.f, (float)Sc(20) - 0.5f);
+    RECT cov = u->mediaCover;
+    float cs = (float)(cov.right - cov.left);
+    if (MdHasCover()) MdDrawCover(g, (float)cov.left, (float)cov.top, cs, cs * 0.28f);
+    else { FillRR(g, ARGBC(150, 34, 52, 76), (float)cov.left, (float)cov.top, cs, cs, cs * 0.28f); MIcoMedia(g, (float)(cov.left + cov.right) * 0.5f, (float)(cov.top + cov.bottom) * 0.5f, cs * 0.56f, accent); }
+    float tx = (float)cov.right + Sc(12), tr = (float)u->mediaPrev.left - (float)Sc(6);
+    if (tr > tx + Sc(20)) {
+        DrawTextBox(g, m.title[0] ? m.title : (have ? L"正在播放" : L"未在播放"), g_fontBold, tx, y + Sc(11), tr - tx, (float)Sc(21), text, TRUE);
+        DrawTextBox(g, m.artist[0] ? m.artist : (have ? L"未知艺术家" : L"打开音乐或视频后显示在这里"), g_font, tx, y + Sc(33), tr - tx, (float)Sc(17), sub, TRUE);
+    }
+    float pxc = (float)(u->mediaPrev.left + u->mediaPrev.right) * 0.5f, pyc = (float)(u->mediaPrev.top + u->mediaPrev.bottom) * 0.5f;
+    float cx = (float)(u->mediaPlay.left + u->mediaPlay.right) * 0.5f, cy = (float)(u->mediaPlay.top + u->mediaPlay.bottom) * 0.5f;
+    float nx = (float)(u->mediaNext.left + u->mediaNext.right) * 0.5f, ny = (float)(u->mediaNext.top + u->mediaNext.bottom) * 0.5f;
+    BOOL playing = m.status == 4;
+    MdGlyph(g, 3, pxc, pyc, (float)Sc(18), u->mediaHover == 1 ? accent : ctrl);
+    FillRR(g, accent, cx - Sc(18), cy - Sc(18), (float)Sc(36), (float)Sc(36), (float)Sc(18));
+    MdGlyph(g, playing ? 1 : 0, cx, cy, (float)Sc(17), ARGBC(255, 14, 28, 44));
+    MdGlyph(g, 2, nx, ny, (float)Sc(18), u->mediaHover == 3 ? accent : ctrl);
+    RECT pr = u->mediaProg;
+    float px = (float)pr.left + Sc(6), pw = (float)(pr.right - pr.left) - Sc(12), py = y + Sc(62), ph = (float)Sc(4);
+    double fr = (m.dur > 0) ? (double)m.pos / (double)m.dur : 0.0;
+    if (u->mediaDrag) fr = u->mediaSeek;
+    if (fr < 0.0) fr = 0.0; if (fr > 1.0) fr = 1.0;
+    FillRR(g, ARGBC(60, 255, 255, 255), px, py, pw, ph, ph * 0.5f);
+    if (m.dur > 0) {
+        float fw = (float)(pw * fr);
+        if (fw > 0.f) FillRR(g, accent, px, py, fw < ph ? ph : fw, ph, ph * 0.5f);
+        FillRR(g, text, px + fw - Sc(5), py + ph * 0.5f - Sc(5), (float)Sc(10), (float)Sc(10), (float)Sc(5));
+    }
+    WCHAR t1[24], t2[24];
+    MdFmtTime(m.dur > 0 ? (LONGLONG)(fr * (double)m.dur) : 0, t1);
+    MdFmtTime(m.dur, t2);
+    DrawTextBox(g, t1, g_font, px, py + Sc(9), pw * 0.5f, (float)Sc(17), sub, TRUE);
+    DrawTextBoxR(g, m.dur > 0 ? t2 : L"--:--", g_font, px + pw * 0.5f, py + Sc(9), pw * 0.5f, (float)Sc(17), sub);
+}
 static RECT CcMediaCtl(RECT t) {   /* transport buttons: a bottom row on tall cards, at the right on flat ones */
     int w = t.right - t.left, h = t.bottom - t.top; RECT r;
     if (h > Sc(100)) SetRect(&r, t.left + Sc(10), t.bottom - Sc(40), t.right - Sc(10), t.bottom - Sc(8));
@@ -20059,7 +20239,7 @@ static LRESULT CALLBACK SbProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         else if (PtInRect(&g_sbR[17], p)) {
             int cellw = (g_sbR[17].right - g_sbR[17].left - Sc(6)) / (cfg.mdWide ? 4 : 1); int k = cfg.mdWide && cellw > 0 ? (p.x - g_sbR[17].left - Sc(3)) / cellw : 0;
             if (k >= 1 && k <= 3) MdCmd(k == 1 ? MDC_PREV : k == 2 ? MDC_TOGGLE : MDC_NEXT, 0);
-            else { SbAnchor(W_MEDIA, (g_sbR[17].left + g_sbR[17].right) / 2, Sc(18)); ShowMediaPopup(); }
+            else { SbAnchor(W_MEDIA, (g_sbR[17].left + g_sbR[17].right) / 2, Sc(18)); ShowCtrlCenterAnchored(&g_wScr[W_MEDIA]); }
         }
         else if (PtInRect(&g_sbR[10], p)) ToggleIme();
         else if (PtInRect(&g_sbR[19], p)) { SbAnchor(W_FOCUS, (g_sbR[19].left + g_sbR[19].right) / 2, Sc(18)); ShowFocusPopup(&g_wScr[W_FOCUS]); }
@@ -27859,7 +28039,7 @@ static void ShowWidgetPopup(int id) {
     case W_TT: ShowTimetable(); break;
     case W_DESK: ToggleDesktop(); Kick(); break;
     case W_HIC: ToggleDesktopIcons(); Kick(); break;
-    case W_MEDIA: ShowMediaPopup(); break;
+    case W_MEDIA: ShowCtrlCenterAnchored(&g_wScr[W_MEDIA]); break;
     case W_WEATHER: ShowWxPopup(); break;
     case W_FOCUS: ShowFocusPopup(&g_wScr[W_FOCUS]); break;
     default: if (id >= W_CUST0 && id <= W_CUSTL) CwRun(id - W_CUST0); break;

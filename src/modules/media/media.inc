@@ -512,8 +512,9 @@ static void ShowMediaPopup(void) {
 
 /* ======================= Lite: top Dynamic-Island media capsule =======================
    A separate small layered window at the top centre of the Dock's monitor. It is a
-   glanceable surface only (cover / title / artist / live equaliser): clicking it opens
-   the regular media popup below, which keeps every transport and device control. */
+   glanceable surface only (cover / title / artist / live equaliser) in the same fog-blue
+   graphite family as the Dock and Control Centre. Clicking it opens the Control Centre,
+   which now carries the compact media transport / seek controls. */
 #define ISL_CLASS L"MiniDockMediaIsland"
 static HWND g_islHwnd;
 static Canvas g_islCv;
@@ -521,13 +522,13 @@ static int g_islW, g_islH, g_islX, g_islY;
 static BOOL g_islHover, g_islShown;
 static UINT g_islTimerMs;
 static int IslandDesiredW(GpGraphics *g, MdInfo *m, BOOL have) {
-    if (!have || !m->title[0]) return Sc(174);
+    if (!have || !m->title[0]) return Sc(196);
     float tw = m->title[0] ? TextWidth(g, m->title, g_fontBold) : 0.f;
-    if (tw < (float)Sc(96)) tw = (float)Sc(96);
-    if (tw > (float)Sc(208)) tw = (float)Sc(208);
+    if (tw < (float)Sc(104)) tw = (float)Sc(104);
+    if (tw > (float)Sc(236)) tw = (float)Sc(236);
     int w = Sc(8) + Sc(34) + Sc(10) + (int)tw + Sc(12) + Sc(18) + Sc(8);
-    if (w < Sc(236)) w = Sc(236);
-    if (w > Sc(316)) w = Sc(316);
+    if (w < Sc(220)) w = Sc(220);
+    if (w > Sc(336)) w = Sc(336);
     return w;
 }
 static BOOL IslandSetSize(int W, int H) {
@@ -540,25 +541,32 @@ static BOOL IslandSetSize(int W, int H) {
 static void IslandPaint(HWND h, MdInfo *m, BOOL have) {
     if (!g_islCv.g) return;
     GpGraphics *g = g_islCv.g;
-    float W = (float)g_islW, H = (float)g_islH, rad = H * 0.5f;
+    float W = (float)g_islW, H = (float)g_islH, rad = (float)Sc(22);
+    if (rad > H * 0.5f) rad = H * 0.5f;
     GdipGraphicsClear(g, 0);
-    /* graphite capsule, soft rim, tiny hover wash */
-    FillRR(g, ARGBC(250, 8, 11, 17), 0.f, 0.f, W, H, rad);
-    StrokeRR(g, ARGBC(g_islHover ? 98 : 54, 255, 255, 255), 1.f, 0.5f, 0.5f, W - 1.f, H - 1.f, rad - 0.5f);
+    /* fog-blue graphite gradient: same family as the Control Centre, soft rim, hover wash */
+    PointF gp1 = { W * 0.5f, 0.f }, gp2 = { W * 0.5f, H };
+    GpBrush *ib = NULL;
+    if (SUCCEEDED(GdipCreateLineBrush(&gp1, &gp2, ARGBC(247, 16, 28, 46), ARGBC(251, 38, 62, 92), 0, &ib)) && ib) {
+        FillRoundRect(g, ib, 0.f, 0.f, W, H, rad);
+        GdipDeleteBrush(ib);
+    } else FillRR(g, ARGBC(249, 26, 42, 66), 0.f, 0.f, W, H, rad);
+    StrokeRR(g, ARGBC(g_islHover ? 118 : 76, 214, 232, 246), 1.f, 0.5f, 0.5f, W - 1.f, H - 1.f, rad - 0.5f);
     if (g_islHover) FillRR(g, ARGBC(16, 255, 255, 255), 1.f, 1.f, W - 2.f, H - 2.f, rad - 1.f);
-    int pad = Sc(8);
+    int pad = Sc(6);
+    ARGB accent = CcAccent();
     if (!have) {
         float ns = (float)Sc(22);
-        MIcoMedia(g, (float)pad + ns * 0.55f, H * 0.5f, ns, ARGBC(215, 156, 184, 208));
-        DrawTextBox(g, L"未在播放", g_font, (float)pad + Sc(27), 0.f, W - (float)pad - Sc(27) - (float)Sc(8), H, ARGBC(190, 184, 197, 214), TRUE);
+        MIcoMedia(g, (float)pad + ns * 0.55f, H * 0.5f, ns, ARGBC(220, 176, 200, 224));
+        DrawTextBox(g, L"未在播放", g_font, (float)pad + Sc(27), 0.f, W - (float)pad - Sc(27) - (float)Sc(8), H, ARGBC(210, 214, 228, 242), TRUE);
         return;
     }
     float cs = (float)(g_islH - 2 * pad);
     float x0 = (float)pad, cy = H * 0.5f;
     if (MdHasCover()) MdDrawCover(g, x0, (H - cs) * 0.5f, cs, cs * 0.30f);
     else {
-        FillRR(g, ARGBC(255, 35, 41, 54), x0, (H - cs) * 0.5f, cs, cs, cs * 0.30f);
-        MIcoMedia(g, x0 + cs * 0.5f, cy, cs * 0.62f, ARGBC(238, 152, 194, 231));
+        FillRR(g, ARGBC(255, 44, 68, 98), x0, (H - cs) * 0.5f, cs, cs, cs * 0.30f);
+        MIcoMedia(g, x0 + cs * 0.5f, cy, cs * 0.62f, accent);
     }
     float barW = (float)Sc(3), barGap = (float)Sc(2);
     float barsW = barW * 4.f + barGap * 3.f;
@@ -581,15 +589,15 @@ static void IslandPaint(HWND h, MdInfo *m, BOOL have) {
         }
         if (amp < 0.18f) amp = 0.18f;
         if (amp > 1.f) amp = 1.f;
-        float bh = (float)Sc(20) * amp;
-        ARGB bc = playing ? ARGBC(240, 140, 205, 234) : ARGBC(150, 143, 160, 182);
+        float bh = (float)Sc(18) * amp;
+        ARGB bc = playing ? accent : ARGBC(170, 152, 176, 200);
         FillRR(g, bc, bx + i * (barW + barGap), cy - bh * 0.5f, barW, bh, barW * 0.5f);
     }
 }
 static void IslandPaintNow(HWND h) {
     MdEnsure();
     MdInfo m; BOOL have = MdSnap(&m);
-    int H = Sc(50);
+    int H = Sc(46);
     int W = IslandDesiredW(g_islCv.g, &m, have);
     if (!IslandSetSize(W, H)) return;
     int mx = (g_mi.rcMonitor.left + g_mi.rcMonitor.right - g_islW) / 2;
@@ -610,7 +618,7 @@ static void IslandTick(HWND h) {
     if (!g_islShown) g_islShown = TRUE;
     IslandPaintNow(h);
     MdInfo m; BOOL have = MdSnap(&m);
-    UINT wantMs = (have && m.status == 4) ? (UINT)AnimInterval() : 240;
+    UINT wantMs = (have && m.status == 4 && !EcoActive()) ? (UINT)AnimInterval() : 240;
     if (wantMs != g_islTimerMs) { g_islTimerMs = wantMs; SetTimer(h, 1, wantMs, NULL); }
 }
 static LRESULT CALLBACK IslandProc(HWND h, UINT m, WPARAM w, LPARAM l) {
@@ -629,7 +637,7 @@ static LRESULT CALLBACK IslandProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_LBUTTONUP:
     case WM_RBUTTONUP: {
         RECT r; if (GetWindowRect(h, &r)) g_wScr[W_MEDIA] = r;
-        ShowMediaPopup();
+        ShowCtrlCenterAnchored(&g_wScr[W_MEDIA]);
         return 0;
     }
     case WM_TIMER: if (w == 1) IslandTick(h); return 0;
@@ -643,7 +651,7 @@ static void IslandInit(void) {
         wc.lpfnWndProc = IslandProc; wc.hInstance = g_inst; wc.lpszClassName = ISL_CLASS; wc.hCursor = LoadCursor(NULL, IDC_HAND);
         RegisterClassW(&wc); reg = TRUE;
     }
-    int W = Sc(174), H = Sc(50);
+    int W = Sc(196), H = Sc(46);
     if (!IslandSetSize(W, H)) return;
     g_islHwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, ISL_CLASS, L"", WS_POPUP, 0, 0, W, H, NULL, NULL, g_inst, NULL);
     if (!g_islHwnd) { CanvasFree(&g_islCv); return; }
