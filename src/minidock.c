@@ -387,7 +387,7 @@ typedef struct {
 static Cfg cfg;
 static Cfg g_defaultCfg; /* immutable baseline captured by DefaultCfg, before user INI values are loaded */
 static BOOL EcoActive(void) { return cfg.ecoMode != 0; }
-enum { GS_NONE, GS_DOCK, GS_BAR, GS_POP, GS_MENU, GS_CARD, GS_LP, GS_GRID, GS_GROUP, GS_MEDIA };   /* surfaces that can use liquid glass */
+enum { GS_NONE, GS_DOCK, GS_BAR, GS_POP, GS_MENU, GS_CARD, GS_LP, GS_GRID, GS_GROUP, GS_MEDIA, GS_ISLAND };   /* surfaces that can use liquid glass */
 static int g_glSurf;   /* surface of the next backdrop grab */
 static BOOL MinAnimActive(void) { if (cfg.minStyle == 2) cfg.minStyle = 1; if (cfg.minStyle != 0 && cfg.minStyle != 1) cfg.minStyle = 0; return cfg.minAnim != 0 && !EcoActive(); }
 static float PopBlurOp(void);
@@ -3583,6 +3583,7 @@ static BOOL UpdateFrostNow(void) {
    a start-up (the desktop is still being built) made the screen flash black, and doing it while another program is taking a screenshot disturbs the capture.
    So: no grabs right after a boot start, none while a foreign window covers a whole screen / the whole desktop (screenshot overlay, game, video), and never more often than the refresh interval. */
 static DWORD g_frostLast; static BOOL g_frostForce;
+static DWORD g_frostHold;   /* adaptive backoff while the desktop behind the glass keeps changing */
 static volatile BOOL g_fanOpen;   /* the folder fan is unfolding: nothing heavy may run on the UI thread meanwhile (the fan's own message loop also dispatches the dock's timers) */
 static BOOL BootQuiet(void) {
     static ULONGLONG t0;
@@ -3738,10 +3739,19 @@ static BOOL UpdateFrost(void) {
     }
     /* Slim: keep the glass close to live. Capturing the small dock strip is cheap and the
        blurred content is still only re-rasterised when its hash actually changes. */
-    DWORD gap = 80;
-    if (!g_frostForce && g_frostLast && now - g_frostLast < 20) return FALSE;
+    DWORD wait = g_frostHold ? g_frostHold : 20;
+    if (!g_frostForce && g_frostLast && now - g_frostLast < wait) return FALSE;
     g_frostForce = FALSE; g_frostLast = now;
-    return UpdateFrostNow();
+    BOOL ch = UpdateFrostNow();
+    /* A live wallpaper or video wallpaper changes every frame: don't burn a full grab + blur + repaint
+       every 80ms forever. Back off to ~2.5 fps while it keeps changing; recover when it settles. */
+    if (ch) {
+        if (g_frostHold < 120) g_frostHold = 120;
+        else { g_frostHold = g_frostHold * 3 / 2; if (g_frostHold > 400) g_frostHold = 400; }
+    } else if (g_frostHold) {
+        g_frostHold = g_frostHold > 40 ? g_frostHold - 40 : 0;
+    }
+    return ch;
 }
 static void UpdateFrostForce(void) { g_frostForce = TRUE; UpdateFrost(); }
 
@@ -6296,6 +6306,7 @@ static BOOL FrostSnapGrab(FrostSnap *f, const RECT *scr) {
         if (r > (g_frostRad > 0 ? 12 : 6)) r = g_frostRad > 0 ? 12 : 6;
         if (g_frostPct > 100) r = 6 + (g_frostPct > 200 ? 100 : g_frostPct - 100) * 26 / 100;   /* beyond the old range: up to ~3x the radius */
         int gop = cfg.grpOpacity < 20 ? 20 : cfg.grpOpacity > 100 ? 100 : cfg.grpOpacity;
+        if (g_glSurf == GS_ISLAND) gop = cfg.opacity > 100 ? 100 : cfg.opacity;
         BOOL dark = (g_glSurf == GS_POP || g_glSurf == GS_MEDIA) ? AppearanceDark(cfg.widgetAppearance) :
             g_glSurf == GS_LP ? AppearanceDark(cfg.lpAppearance) :
             g_glSurf == GS_MENU ? g_menuDark :

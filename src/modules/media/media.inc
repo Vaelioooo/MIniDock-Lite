@@ -535,7 +535,9 @@ static void IslandFrostEnsure(HWND h, int x, int y, int W, int H) {
     if (g_islFrost.gp && g_islFrostW == W && g_islFrostH == H && g_islFrostX == x && g_islFrostY == y && now - g_islFrostTick < 300) return;
     RECT r = { x, y, x + W, y + H };
     BOOL ex = SetWindowDisplayAffinity(h, 0x00000011) != 0;
+    g_glSurf = GS_ISLAND;   /* same Liquid Glass filter, tint and opacity as the Dock */
     BOOL ok = FrostSnapGrab(&g_islFrost, &r);
+    g_glSurf = GS_NONE;
     if (ex) SetWindowDisplayAffinity(h, 0);
     if (ok) { g_islFrostX = x; g_islFrostY = y; g_islFrostW = W; g_islFrostH = H; g_islFrostTick = now; }
 }

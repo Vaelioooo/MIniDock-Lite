@@ -10,6 +10,7 @@ static BOOL LgOn(int surf) {
     case GS_DOCK: return cfg.lgOn && cfg.lgDock; case GS_BAR: return cfg.sbMat==2; case GS_POP: return cfg.sbPopFrost==2;
     case GS_MENU: return cfg.menuFrost==2; case GS_CARD: return cfg.lgOn && cfg.lgCard; case GS_LP: return cfg.lpMat==2; case GS_GRID: return cfg.gridFrost==2;
     case GS_GROUP: return cfg.groupFrost==2;
+    case GS_ISLAND: return cfg.lgOn && cfg.lgDock;
     }
     return FALSE;
 }
