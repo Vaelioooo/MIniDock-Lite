@@ -1090,6 +1090,13 @@ static void SlimSanitizeConfig(void) {
     cfg.cmSep = 0; cfg.cmBar = 0;
     /* Slim launchpad: one clean grid of local apps. No category tabs or search-engine pills. */
     cfg.lpTabs = 0; cfg.engOn = 0;
+    /* Lite control centre: a small useful set, in the same quiet teal palette as Settings. */
+    cfg.ccColOn = 1; cfg.ccNoTint = 0; cfg.ccDarkSep = 0;
+    cfg.ccTile = RGB(81, 109, 112);
+    cfg.ccOn = RGB(48, 143, 136);
+    cfg.ccText = RGB(255, 255, 255);
+    cfg.ccTextOn = RGB(255, 255, 255);
+    cfg.ccGlowOn = 0; cfg.ccRadius = 22;
     /* v2.0: restore Control Center as a core Lite widget alongside media and clock. */
     cfg.ctrlCenter = 1;
     if (cfg.slimWidgets < 3) {
@@ -15317,7 +15324,7 @@ static void CcCustCreate(CcCust *nc) {
 }
 
 #define CC_STYLE 2   /* layout format: wide cards (span 2/4) on top, round buttons (span 1) below */
-static int CcDefaultSpan(int id) { if (CC_IS_SLIDER(id)) return 4; if (id == CC_ID_MEDIA) return 5; return (id == CC_ID_WIFI || id == CC_ID_BT || id == CC_ID_DARK || id == CC_ID_LOCATION) ? 2 : 1; }
+static int CcDefaultSpan(int id) { if (CC_IS_SLIDER(id)) return 4; if (id == CC_ID_MEDIA) return 5; return (id == CC_ID_WIFI || id == CC_ID_BT) ? 4 : 1; }
 static BOOL CcHasId(CcU *u, int id) { for (int i=0;i<u->n;i++) if (u->id[i]==id) return TRUE; return FALSE; }
 static void CcSave(CcU *u) {
     WCHAR v[1100], part[24]; int o=0;
@@ -15332,8 +15339,10 @@ static void CcSave(CcU *u) {
 }
 #define CC_REV 280   /* layout revision: older layouts lose the retired tiles and gain the audio-output tile once */
 static void CcLoadRaw(CcU *u) {
-    static const int ids[] = { CC_ID_WIFI,CC_ID_BT,CC_ID_DARK,CC_ID_LOCATION,CC_ID_MUTE,CC_ID_FOCUS,CC_ID_HOTSPOT,CC_ID_SAVER,
-        CC_ID_SCREENSHOT,CC_ID_VOICE,CC_ID_AIRPLANE,CC_ID_MULTI };
+    /* Lite's reviewed panel: Wi-Fi, Bluetooth, the volume+brightness card, then only
+       the shortcuts the user explicitly kept. Everything removed here stays available
+       from "编辑控制中心", so nothing is deleted from the program. */
+    static const int ids[] = { CC_ID_WIFI,CC_ID_BT,CC_ID_MUTE,CC_ID_SCREENSHOT,CC_ID_VOICE,CC_ID_MULTI,CC_ID_SAVER };
     /* (volume / brightness card is inserted after the wide tiles by CcEnsureSliders) */
     u->n=(int)(sizeof(ids)/sizeof(ids[0]));
     for(int i=0;i<u->n;i++){u->id[i]=ids[i];u->span[i]=CcDefaultSpan(ids[i]);}
@@ -15389,10 +15398,7 @@ static void CcLoad(CcU *u) {
         for(int k=u->n;k>at;k--){u->id[k]=u->id[k-1];u->span[k]=u->span[k-1];}
         u->id[at]=CC_ID_BRIGHT;u->span[at]=4;u->n++;
     }
-    /* v4.1.5: 老布局里没有这三张新卡片就补在最后，用户打开控制中心就能看到（不改变已有卡片的顺序） */
-    /* v4.1.6: 同样把摄像头 / 计算器 / 键盘背光补在最后（老布局里没有这三张卡片） */
-    { static const int extra[6] = { CC_ID_LIDWAKE, CC_ID_LIDKEEP, CC_ID_TOUCHPAD, CC_ID_CAMERA, CC_ID_CALC, CC_ID_KBBL };
-      for (int i = 0; i < 6; i++) if (!CcHasId(u, extra[i]) && u->n < CC_MAX) { u->id[u->n] = extra[i]; u->span[u->n] = 1; u->n++; } }
+    /* Lite: do not re-inject the power/privacy/peripheral shortcuts that were trimmed. */
 }
 static int CcSpanAt(const CcU *u,int i){int s=u->span[i];if(CC_IS_SLIDER(u->id[i]))return (s==2||s==5)?2:4;if(s==5)return 2;if(u->id[i]==CC_ID_MEDIA&&s==1)return 2;return (s==2||s==4)?s:1;}
 /* Geometry. Wide cards (span 2/4) come first, then the volume / brightness card, then the round buttons
@@ -15415,6 +15421,13 @@ static int CcLayoutW(CcU *u,int W){
             occ[r]|=(unsigned char)m;if(sh==2)occ[r+1]|=(unsigned char)m;
             rowOf[i]=r;colOf[i]=k;found=1;if(r+sh>rows)rows=r+sh;
         }
+    }
+    /* Lite centres its short row of round buttons; with only a few kept controls a
+       left-aligned row would look unfinished. Mixed/wide rows are left alone. */
+    for(int r=0;r<rows;r++){
+        int cnt=0, allRound=1;
+        for(int i=0;i<u->n;i++) if(rowOf[i]==r){cnt++;if(CcSpanAt(u,i)!=1)allRound=0;}
+        if(allRound&&cnt>0&&cnt<g_ccCols){int off=(g_ccCols-cnt)/2;for(int i=0;i<u->n;i++)if(rowOf[i]==r)colOf[i]+=off;}
     }
     float unit=(float)Sc(72);
     SetRectEmpty(&u->card);SetRectEmpty(&u->vs);SetRectEmpty(&u->bs);SetRectEmpty(&u->audioBtn);
@@ -15817,11 +15830,29 @@ static void CcDraw(PopCtx *c, GpGraphics *g) {
         if(t>=1.f)u->animKind=0;
         else{RECT r=u->animGhostRect;FillRR(g,ARGBC((int)(110*(1.f-t)),89,110,125),(float)r.left,(float)r.top,(float)(r.right-r.left),(float)(r.bottom-r.top),(float)Sc(18));}
     }else u->animKind=0;
-    for(int i=0;i<u->n;i++)if(u->id[i]==CC_ID_BRIGHT){RECT r=u->tile[i];
-        FillRR(g,CcSliderBg(),(float)r.left,(float)r.top,(float)(r.right-r.left),(float)(r.bottom-r.top),(float)CcRad());
-        CcSlider(g,&u->bs,u->bri,9,L"亮度");}
+    {   /* Volume and brightness share one rounded glass card while they sit directly
+           next to each other (side by side or stacked) within one grid gap, with two
+           independent slider hit areas. If a custom layout moves them apart, each
+           falls back to its own card so the shared background can never swallow
+           tiles in between. */
+        RECT sf=u->card, br; int hasB=0, stacked=0;
+        SetRectEmpty(&br);
+        for(int i=0;i<u->n;i++)if(u->id[i]==CC_ID_BRIGHT){br=u->tile[i];hasB=1;break;}
+        if(!IsRectEmpty(&sf)&&hasB){
+            int sameRow=abs(br.top-sf.top)<=1&&abs(br.bottom-sf.bottom)<=1;
+            int sameCol=br.left==sf.left&&br.right==sf.right;
+            int gapH=br.left>=sf.right?br.left-sf.right:sf.left-br.right;
+            int gapV=br.top>=sf.bottom?br.top-sf.bottom:sf.top-br.bottom;
+            if((sameRow&&gapH>=0&&gapH<=Sc(24))||(sameCol&&gapV>=0&&gapV<=Sc(24))){
+                RECT both;UnionRect(&both,&sf,&br);sf=both;stacked=1;
+            }
+        }
+        if(!IsRectEmpty(&sf)){FillRR(g,CcSliderBg(),(float)sf.left,(float)sf.top,(float)(sf.right-sf.left),(float)(sf.bottom-sf.top),(float)CcRad());
+            if(!stacked&&hasB&&!IsRectEmpty(&br))FillRR(g,CcSliderBg(),(float)br.left,(float)br.top,(float)(br.right-br.left),(float)(br.bottom-br.top),(float)CcRad());}
+        else if(hasB&&!IsRectEmpty(&br))FillRR(g,CcSliderBg(),(float)br.left,(float)br.top,(float)(br.right-br.left),(float)(br.bottom-br.top),(float)CcRad());
+        if(hasB)CcSlider(g,&u->bs,u->bri,9,L"亮度");
+    }
     if(!IsRectEmpty(&u->card)){
-        FillRR(g,CcSliderBg(),(float)u->card.left,(float)u->card.top,(float)(u->card.right-u->card.left),(float)(u->card.bottom-u->card.top),(float)CcRad());
         CcSlider(g,&u->vs,u->vol,u->mute?10:4,L"音量");   /* the icon follows the mute state */
                 {   /* audio output: headphone icon + label, right edge flush with the slider; opens the device list */
             float bx=(float)u->audioBtn.left,by=(float)u->audioBtn.top,bw=(float)(u->audioBtn.right-u->audioBtn.left);
