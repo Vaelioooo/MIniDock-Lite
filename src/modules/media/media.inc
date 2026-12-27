@@ -512,8 +512,8 @@ static void ShowMediaPopup(void) {
 
 /* ======================= Lite: top Dynamic-Island media capsule =======================
    A separate small layered window at the top centre of the Dock's monitor. It is a
-   glanceable surface only (cover / title / artist / live equaliser) in the same fog-blue
-   graphite family as the Dock and Control Centre. Clicking it opens the Control Centre,
+   glanceable surface only (cover / title / artist / live equaliser) and uses the same
+   live GlassDraw frosted material as the Dock. Clicking it opens the Control Centre,
    which now carries the compact media transport / seek controls. */
 #define ISL_CLASS L"MiniDockMediaIsland"
 static HWND g_islHwnd;
@@ -521,6 +521,24 @@ static Canvas g_islCv;
 static int g_islW, g_islH, g_islX, g_islY;
 static BOOL g_islHover, g_islShown;
 static UINT g_islTimerMs;
+static FrostSnap g_islFrost;
+static DWORD g_islFrostTick;
+static int g_islFrostX, g_islFrostY, g_islFrostW, g_islFrostH;
+/* Grab the desktop right behind the island for its frosted glass. Keep the island out of
+   its own backdrop with WDA_EXCLUDEFROMCAPTURE; the snapshot is refreshed at Dock's cadence. */
+static void IslandFrostEnsure(HWND h, int x, int y, int W, int H) {
+    if (EcoActive() || cfg.bgMode != 2) {
+        if (g_islFrost.gp) { FrostSnapFree(&g_islFrost); g_islFrostW = g_islFrostH = 0; }
+        return;
+    }
+    DWORD now = GetTickCount();
+    if (g_islFrost.gp && g_islFrostW == W && g_islFrostH == H && g_islFrostX == x && g_islFrostY == y && now - g_islFrostTick < 300) return;
+    RECT r = { x, y, x + W, y + H };
+    BOOL ex = SetWindowDisplayAffinity(h, 0x00000011) != 0;
+    BOOL ok = FrostSnapGrab(&g_islFrost, &r);
+    if (ex) SetWindowDisplayAffinity(h, 0);
+    if (ok) { g_islFrostX = x; g_islFrostY = y; g_islFrostW = W; g_islFrostH = H; g_islFrostTick = now; }
+}
 static int IslandDesiredW(GpGraphics *g, MdInfo *m, BOOL have) {
     if (!have || !m->title[0]) return Sc(196);
     float tw = m->title[0] ? TextWidth(g, m->title, g_fontBold) : 0.f;
@@ -544,14 +562,21 @@ static void IslandPaint(HWND h, MdInfo *m, BOOL have) {
     float W = (float)g_islW, H = (float)g_islH, rad = (float)Sc(22);
     if (rad > H * 0.5f) rad = H * 0.5f;
     GdipGraphicsClear(g, 0);
-    /* fog-blue graphite gradient: same family as the Control Centre, soft rim, hover wash */
-    PointF gp1 = { W * 0.5f, 0.f }, gp2 = { W * 0.5f, H };
-    GpBrush *ib = NULL;
-    if (SUCCEEDED(GdipCreateLineBrush(&gp1, &gp2, ARGBC(247, 16, 28, 46), ARGBC(251, 38, 62, 92), 0, &ib)) && ib) {
-        FillRoundRect(g, ib, 0.f, 0.f, W, H, rad);
-        GdipDeleteBrush(ib);
-    } else FillRR(g, ARGBC(249, 26, 42, 66), 0.f, 0.f, W, H, rad);
-    StrokeRR(g, ARGBC(g_islHover ? 118 : 76, 214, 232, 246), 1.f, 0.5f, 0.5f, W - 1.f, H - 1.f, rad - 0.5f);
+    /* Real frosted glass: the live desktop behind the island, same GlassDraw material as Dock.
+       A dark wash over it keeps the white title readable on bright wallpapers. */
+    if (cfg.bgMode == 2 && g_islFrost.gp) {
+        FrostSnapPaint(g, &g_islFrost, 0.f, 0.f, W, H, rad, 1.f);
+        FillRR(g, ARGBC(g_islHover ? 92 : 112, 10, 20, 34), 0.f, 0.f, W, H, rad);
+    } else {
+        /* fallback when frosted backdrop is unavailable/disabled */
+        PointF gp1 = { W * 0.5f, 0.f }, gp2 = { W * 0.5f, H };
+        GpBrush *ib = NULL;
+        if (SUCCEEDED(GdipCreateLineBrush(&gp1, &gp2, ARGBC(247, 16, 28, 46), ARGBC(251, 38, 62, 92), 0, &ib)) && ib) {
+            FillRoundRect(g, ib, 0.f, 0.f, W, H, rad);
+            GdipDeleteBrush(ib);
+        } else FillRR(g, ARGBC(249, 26, 42, 66), 0.f, 0.f, W, H, rad);
+    }
+    StrokeRR(g, ARGBC(g_islHover ? 150 : 96, 218, 234, 248), 1.f, 0.5f, 0.5f, W - 1.f, H - 1.f, rad - 0.5f);
     if (g_islHover) FillRR(g, ARGBC(16, 255, 255, 255), 1.f, 1.f, W - 2.f, H - 2.f, rad - 1.f);
     int pad = Sc(6);
     ARGB accent = CcAccent();
@@ -606,6 +631,7 @@ static void IslandPaintNow(HWND h) {
         g_islX = mx; g_islY = my;
         SetWindowPos(h, HWND_TOPMOST, mx, my, g_islW, g_islH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
+    IslandFrostEnsure(h, mx, my, g_islW, g_islH);
     g_wScr[W_MEDIA].left = mx; g_wScr[W_MEDIA].top = my;
     g_wScr[W_MEDIA].right = mx + g_islW; g_wScr[W_MEDIA].bottom = my + g_islH;
     IslandPaint(h, &m, have);
@@ -614,7 +640,7 @@ static void IslandPaintNow(HWND h) {
 static void IslandTick(HWND h) {
     if (!g_islCv.g) return;
     BOOL want = cfg.mediaW && !gFsTgt && !gFsHidden && !gForceHide;
-    if (!want) { if (g_islShown) { ShowWindow(h, SW_HIDE); g_islShown = FALSE; } return; }
+    if (!want) { if (g_islFrost.gp) { FrostSnapFree(&g_islFrost); g_islFrostW = g_islFrostH = 0; } if (g_islShown) { ShowWindow(h, SW_HIDE); g_islShown = FALSE; } return; }
     if (!g_islShown) g_islShown = TRUE;
     IslandPaintNow(h);
     MdInfo m; BOOL have = MdSnap(&m);
