@@ -21570,7 +21570,7 @@ static void GpHide(LpCtx *c) {
 }
 /* one slide frame; FALSE = not handled (use the normal path) */
 static BOOL LpGpuSlide(LpCtx *c, HWND h) {
-    if (!cfg.lpGpu || g_gp.failed || c->small || LpStripOn(c) || !c->ready || c->dragging || c->batchEdit || c->openFold >= 0 || c->noPages || c->W <= 0 || c->per <= 0) return FALSE;
+    if (!cfg.lpGpu || g_gp.failed || !c->ready || c->dragging || c->batchEdit || c->openFold >= 0 || c->noPages || c->W <= 0 || c->per <= 0) return FALSE;
     float W = (float)c->W, pos = c->off / W;
     int pages = LpPages(c);
     if (fabsf(c->off - c->page * W) < 0.5f) return FALSE;   /* settled: the normal path paints the final frame */
