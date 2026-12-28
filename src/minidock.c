@@ -658,7 +658,8 @@ static void GuardStartReserve(void);
 #define WM_APP_UPD (WM_APP + 9)
 #define WM_APP_SUMMON (WM_APP + 10)   /* another instance asked for the dock: show it, never toggle it away */
 #define WM_APP_MINANIM (WM_APP + 11)  /* run the minimise animation after the WinEvent callback returned */
-#define GH_REPO L"https://github.com/wang01116/MiniDock"
+#define GH_REPO L"https://github.com/Vaelioooo/MIniDock-Lite"
+#define GE_REPO L"https://gitee.com/Vaelioooo/mini-dock-lite"
 static void RefreshAccent(void);
 static BOOL CursorNearDock(POINT p);
 static int FullscreenKind(void);
@@ -23736,7 +23737,8 @@ static BOOL SlimRowAllowed(Row *r) {
     if (src == P_ABOUT) {
         /* Lite 2.0: About is a calm identity + maintenance page. Keep only the brand
            card and three useful actions; backup/import/log tuning stay in config files. */
-        if (wcscmp(t, L"ABOUT") && wcscmp(t, L"打开配置文件夹") &&
+        if (wcscmp(t, L"ABOUT") && wcscmp(t, L"检查更新") && wcscmp(t, L"UPDATE") &&
+            wcscmp(t, L"打开配置文件夹") &&
             wcscmp(t, L"导出诊断日志…") && wcscmp(t, L"恢复默认设置")) return FALSE;
         r->page = P_ABOUT;
         return TRUE;
@@ -24723,7 +24725,7 @@ static void BuildRows(void) {
     RBtn(P, L"MiniLively · 动态壁纸", A_LIVELY);
     RHdr(P, L"检查更新");
     RTxt(P, L"UPDATE", 40);
-    RBtn3(P, L"检查更新", A_CHECKUPD, L"软件官网", A_OPENSITE, L"Github发布页", A_OPENREL);
+    RBtn3(P, L"检查更新", A_CHECKUPD, L"GitHub 发行页", A_OPENREL, L"Gitee 发行页", A_OPENSITE);
     RBtn(P, L"重新打开新手引导", A_WELCOME);
     RTog(P, L"每次启动时检查新版本", &cfg.updChk, L"启动后静默检查一次，有新版本时弹出提醒，检查完立即释放内存；仅访问 GitHub 的 Releases 接口，不上传任何信息");
     RTog(P, L"检查预发布版本（Beta / RC）", &cfg.updPre, L"开启后也会检查 GitHub 上的预发布版本；关闭后仅检查正式稳定版");
@@ -25498,7 +25500,7 @@ static void PaintRow(GpGraphics *g, HDC dc, int i, int H, BOOL first) {
             RectF tr = { xl, r->y + Sc(6), g_cwW - Sc(36), r->h - Sc(8) };
             GpBrush *br;
             GdipCreateSolidFill(g_updNew && !lstrcmpW(r->label, L"UPDATE") ? UiAccent() : cSub, &br);
-            GdipDrawString(g, !lstrcmpW(r->label, L"UPDATE") ? (g_updText[0] ? g_updText : L"点击“检查更新”获取 GitHub 上的最新版本信息。") : r->label, -1, g_font, &tr, g_fmtW, br);
+            GdipDrawString(g, !lstrcmpW(r->label, L"UPDATE") ? (g_updText[0] ? g_updText : L"点击“检查更新”获取 GitHub / Gitee 上的最新版本信息。") : r->label, -1, g_font, &tr, g_fmtW, br);
             GdipDeleteBrush(br);
         }
         break;
@@ -26279,7 +26281,7 @@ static void DoAct(HWND h, int act) {
             WritePrivateProfileSectionW(L"CcCustom", NULL, g_ini);
         }
         break;
-    case A_OPENSITE: ShellExecuteW(NULL, L"open", L"https://wang01116.github.io/MiniDock", NULL, NULL, SW_SHOWNORMAL); break;
+    case A_OPENSITE: ShellExecuteW(NULL, L"open", GE_REPO L"/releases", NULL, NULL, SW_SHOWNORMAL); break;
     case A_OPENREL: ShellExecuteW(NULL, L"open", g_updUrl[0] ? g_updUrl : GH_REPO L"/releases", NULL, NULL, SW_SHOWNORMAL); break;
     case A_LOCCHANGE: {
         BROWSEINFOW b;
@@ -27541,29 +27543,37 @@ static BOOL PickAsset(char *rel, char *relEnd, WCHAR *outUrl, int cap, char *out
 }
 
 static DWORD WINAPI UpdThreadBody(LPVOID pp) {
-    WCHAR dir[MAX_PATH], tmp[MAX_PATH], url[220];
+    WCHAR dir[MAX_PATH], tmp[MAX_PATH], url[360];
     g_updAsset[0] = 0; g_updSha[0] = 0; g_updTag[0] = 0; g_updNotes[0] = 0;
     GetTempPathW(MAX_PATH, dir);
     PathCombineW(tmp, dir, L"minidock_release.json");
-    DeleteFileW(tmp);
-    /* The releases collection includes prereleases; /releases/latest deliberately excludes them.
-       Parse the collection and select the highest semantic version allowed by the user's preference. */
-    wsprintfW(url, L"https://api.github.com/repos/wang01116/MiniDock/releases?per_page=20&_=%lu", GetTickCount());
-    HRESULT hr = URLDownloadToFileW(NULL, url, tmp, 0, NULL);
-    lstrcpyW(g_updUrl, GH_REPO L"/releases");
-    g_updNew = FALSE;
+    static const WCHAR *apis[2] = {
+        L"https://api.github.com/repos/Vaelioooo/MIniDock-Lite/releases?per_page=20",
+        L"https://gitee.com/api/v5/repos/Vaelioooo/mini-dock-lite/releases?per_page=20"
+    };
+    static const WCHAR *pages[2] = { GH_REPO L"/releases", GE_REPO L"/releases" };
     char *buf = NULL;
     DWORD n = 0;
-    if (SUCCEEDED(hr)) {
-        HANDLE h = CreateFileW(tmp, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
-        if (h != INVALID_HANDLE_VALUE) {
-            DWORD sz = GetFileSize(h, NULL);
-            if (sz > 0 && sz < 4 * 1024 * 1024) { buf = (char *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sz + 1); if (buf) ReadFile(h, buf, sz, &n, NULL); }
-            CloseHandle(h);
+    int used = -1;
+    /* GitHub first, then Gitee. Both are checked on a worker thread; the UI is never blocked. */
+    for (int si = 0; si < 2 && !buf; si++) {
+        DeleteFileW(tmp);
+        wsprintfW(url, L"%s%c_=%lu", apis[si], wcschr(apis[si], L'?') ? L'&' : L'?', GetTickCount());
+        HRESULT hr = URLDownloadToFileW(NULL, url, tmp, 0, NULL);
+        if (SUCCEEDED(hr)) {
+            HANDLE h = CreateFileW(tmp, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+            if (h != INVALID_HANDLE_VALUE) {
+                DWORD sz = GetFileSize(h, NULL);
+                if (sz > 0 && sz < 4 * 1024 * 1024) { buf = (char *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, sz + 1); if (buf) ReadFile(h, buf, sz, &n, NULL); }
+                CloseHandle(h);
+            }
         }
+        if (buf) used = si;
     }
     DeleteFileW(tmp);
-    if (!buf) lstrcpyW(g_updText, L"检查失败：无法连接 GitHub，请检查网络后重试。");
+    lstrcpyW(g_updUrl, pages[used >= 0 ? used : 0]);
+    g_updNew = FALSE;
+    if (!buf) lstrcpyW(g_updText, L"检查失败：无法连接 GitHub 或 Gitee，请检查网络后重试。");
     else {
         char bestTag[64] = "", bestUrl[300] = "";
         char *bestObj = NULL, *bestEnd = NULL;
@@ -27577,7 +27587,7 @@ static DWORD WINAPI UpdThreadBody(LPVOID pp) {
             char tag[64] = "", url8[300] = "";
             BOOL pre = JsonGetBool(obj, end, "prerelease");
             if (JsonGetString(obj, end, "tag_name", tag, sizeof tag) &&
-                JsonGetString(obj, end, "html_url", url8, sizeof url8) &&
+                (JsonGetString(obj, end, "html_url", url8, sizeof url8) || !url8[0]) &&
                 (cfg.updPre || !pre) &&
                 (!bestTag[0] || VerCompare(tag, bestTag) > 0)) {
                 lstrcpynA(bestTag, tag, sizeof bestTag);
@@ -27587,6 +27597,7 @@ static DWORD WINAPI UpdThreadBody(LPVOID pp) {
             obj = end + 1;
         }
         if (bestUrl[0]) MultiByteToWideChar(CP_UTF8, 0, bestUrl, -1, g_updUrl, 320);
+        else if (used >= 0) lstrcpyW(g_updUrl, pages[used]);
         if (!bestTag[0]) lstrcpyW(g_updText, cfg.updPre ? L"暂无可用版本（仓库还没有已发布的正式版或预发布版）。" : L"暂无正式稳定版；可在设置中开启预发布版本检查。" );
         else {
             WCHAR wt[64];
@@ -27597,8 +27608,7 @@ static DWORD WINAPI UpdThreadBody(LPVOID pp) {
             if (bestObj) JsonBodyW(bestObj, bestEnd, g_updNotes, 8192);   /* notes of the newest release: shown for "new version" and for "already up to date" */
             if (VerCompare(bestTag, cur) > 0) {
                 g_updNew = TRUE;
-                if (bestObj) PickAsset(bestObj, bestEnd, g_updAsset, 400, g_updSha);
-                wsprintfW(g_updText, bestPre ? L"发现新预发布版本 %s（当前 " APPVER L"）。点击“下载并更新”即可自动升级，设置会保留。" : L"发现新稳定版本 %s（当前 " APPVER L"）。点击“下载并更新”即可自动升级，设置会保留。", wt);
+                wsprintfW(g_updText, bestPre ? L"发现新预发布版本 %s（当前 " APPVER L"）。点击“打开发行页”可手动下载绿色更新包，设置会保留。" : L"发现新稳定版本 %s（当前 " APPVER L"）。点击“打开发行页”可手动下载绿色更新包，设置会保留。", wt);
             } else {
                 wsprintfW(g_updText, bestPre ? L"当前已是最新版本（当前 " APPVER L"；最新预发布版为 %s）。" : L"已是最新版本（当前 " APPVER L"；最新稳定版为 %s）。", wt);
             }
@@ -27918,9 +27928,9 @@ static LRESULT CALLBACK UdProc(HWND h, UINT m, WPARAM w, LPARAM l) {
                             (LPVOID)(g_updNotes[0] ? g_updNotes : L"（发布页没有提供更新说明）"));
         }
         if (c->mode == 1) {
-            CreateWindowW(L"STATIC", L"“下载并更新”会把新版本下载到当前软件所在文件夹，随后自动退出并用新版本重新打开，沿用现有配置。", WS_CHILD | WS_VISIBLE, Sc(18), Sc(330), Sc(484), Sc(40), h, NULL, g_inst, NULL);
-            MkBtn(h, L"下载并更新", Sc(262), Sc(380), Sc(124), Sc(32), IDOK, BS_DEFPUSHBUTTON);   /* lit by default */
-            MkBtn(h, L"忽略此更新", Sc(394), Sc(380), Sc(108), Sc(32), IDCANCEL, 0);
+            CreateWindowW(L"STATIC", L"“打开发行页”会打开 GitHub / Gitee 的发行页面，请下载最新的 win64 绿色更新包并手动替换。不会自动覆盖当前程序，设置会保留。", WS_CHILD | WS_VISIBLE, Sc(18), Sc(330), Sc(484), Sc(40), h, NULL, g_inst, NULL);
+            MkBtn(h, L"打开发行页", Sc(262), Sc(380), Sc(124), Sc(32), IDOK, BS_DEFPUSHBUTTON);   /* lit by default */
+            MkBtn(h, L"稍后再说", Sc(394), Sc(380), Sc(108), Sc(32), IDCANCEL, 0);
         } else MkBtn(h, L"关闭", Sc(410), Sc(380), Sc(92), Sc(32), IDCANCEL, BS_DEFPUSHBUTTON);
         SetFontAll(h);
         return 0;
@@ -27957,22 +27967,8 @@ static MD_UW void UpdateWindowFlow(void) {
     SetProcessWorkingSetSize(GetCurrentProcess(), (SIZE_T)-1, (SIZE_T)-1);
 }
 static void StartSelfUpdate(void) {
-    if (g_dlBusy || g_updBusy) return;
-    if (!g_updNew) { StartUpdateCheck(FALSE); return; }   /* nothing known yet: check first */
-    if (!g_updAsset[0]) { ShellExecuteW(NULL, L"open", g_updUrl[0] ? g_updUrl : GH_REPO L"/releases", NULL, NULL, SW_SHOWNORMAL); return; }
-    WCHAR probe[MAX_PATH + 16];
-    wsprintfW(probe, L"%s.updtest", g_exe);
-    HANDLE t = CreateFileW(probe, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_TEMPORARY | FILE_FLAG_DELETE_ON_CLOSE, NULL);
-    if (t == INVALID_HANDLE_VALUE) {
-        MessageBoxW(g_hset, L"MiniDock Lite 所在文件夹没有写入权限，无法自动替换。\n将为你打开发布页面，请手动下载。", L"MiniDock Lite 更新", MB_OK | MB_ICONINFORMATION);
-        ShellExecuteW(NULL, L"open", g_updUrl[0] ? g_updUrl : GH_REPO L"/releases", NULL, NULL, SW_SHOWNORMAL);
-        return;
-    }
-    CloseHandle(t);
-    InterlockedExchange(&g_dlBusy, 1);
-    lstrcpyW(g_updText, L"正在下载新版本，请稍候…");
-    HANDLE th = CreateThread(NULL, 0, UpdDlThread, NULL, 0, NULL);
-    if (th) CloseHandle(th); else UpdFail(L"无法创建下载线程。");
+    /* Lite 2.0: update entry is check + manual download only. Never replace the running EXE. */
+    ShellExecuteW(NULL, L"open", g_updUrl[0] ? g_updUrl : GH_REPO L"/releases", NULL, NULL, SW_SHOWNORMAL);
 }
 /* helper mode: runs from the downloaded exe */
 static int ApplyUpdateMain(const WCHAR *target, DWORD pid) {
