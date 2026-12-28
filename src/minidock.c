@@ -351,7 +351,7 @@ typedef struct {
     int logCollect; /* opt-in diagnostic log collection; no window titles or document paths */
     int sbIme;      /* the IME indicator (中 / EN) on the top status bar; 1 = shown */
     int calOwn, calCol, ttOwn, ttCol, ccOwn, ccCol;   /* a widget's pop-up may have a theme colour of its own (-1 = automatic) */
-    int welcomed, trayAll, runAdmin, mediaW, mdWide, mdMat, mdBlur, mdOp;
+    int welcomed, trayAll, runAdmin, mediaW, islandW, mdWide, mdMat, mdBlur, mdOp;
     int memTrim, memIdle;   /* v2.9.3: give memory back while idle (on / off, seconds of quiet before it) */
     int netBits;   /* speed unit: 0 = bytes (KB/s, MB/s), 1 = bits (Kbps, Mbps) */
     int hicW, hcDelay;   /* hide-desktop-icons widget; hot-corner dwell time in ms */
@@ -372,6 +372,7 @@ typedef struct {
     int cmMerge, cmSep, cmIcon, cmRename, cmCopy, cmDock, menuIcons; /* per-command visibility in Dock context menus */
     int lgOn, lgBlur, lgLens, lgShine, lgDock, lgBar, lgPop, lgMenu, lgCard, lgLp, lgGrid, fgGrain;
     int materialV2, wColorOn;   /* liquid glass + frosted grain */
+    int twoTierDock; /* Slim: optional second strip above the icon bar (media / clock / tray) */
     int wxW;        /* weather: dock widget + status-bar item */
     int resCpu, resMem, resDisk, resTemp;   /* resource monitor: which rows the popup shows */
     int focusW;     /* focus-mode (Do Not Disturb) widget; the old "focus mode" widget is now the layout switch (modeW) */
@@ -791,8 +792,8 @@ static const struct { const WCHAR *k; int *p; } g_tab[] = {
     { L"LpW", &cfg.lpW }, { L"LpH", &cfg.lpH }, { L"IconHover", &cfg.iconHover }, { L"IconPress", &cfg.iconPress }, { L"LabelFade", &cfg.labelFade }, { L"CmAcct", &cfg.cmAcct }, { L"Badge", &cfg.badge }, { L"MaxNoDock", &cfg.maxNoDock }, { L"TempSep", &cfg.tempSep }, { L"TipFollow", &cfg.tipFollow }, { L"TipSize", &cfg.tipSize }, { L"SbAnim", &cfg.sbAnim }, { L"SbAnimMs", &cfg.sbAnimMs }, { L"SbPress", &cfg.sbPress }, { L"ReflMode", &cfg.reflMode }, { L"ReflGrad", &cfg.reflGrad },
     { L"IconDarkMode", &cfg.iconDarkMode }, { L"IconDarkFrom", &cfg.iconDarkFrom }, { L"IconDarkTo", &cfg.iconDarkTo },
     { L"MnTaskMgr", &cfg.mnTaskMgr }, { L"PrivW", &cfg.privW }, { L"TbApp", &cfg.tbApp }, { L"LpAppearance", &cfg.lpAppearance }, { L"WidgetAppearance", &cfg.widgetAppearance }, { L"DeskAppearance", &cfg.deskAppearance }, { L"WTheme", &cfg.wTheme }, { L"CcTile", &cfg.ccTile }, { L"CcOn", &cfg.ccOn }, { L"CcBar", &cfg.ccBar }, { L"CcText", &cfg.ccText }, { L"CcTextOn", &cfg.ccTextOn }, { L"CcTileD", &cfg.ccTileD }, { L"CcOnD", &cfg.ccOnD }, { L"CcTextD", &cfg.ccTextD }, { L"CcTextOnD", &cfg.ccTextOnD }, { L"CcRadius", &cfg.ccRadius }, { L"CcDarkSep", &cfg.ccDarkSep }, { L"CcAlpha", &cfg.ccAlpha }, { L"CcWide", &cfg.ccWide }, { L"CcRound1", &cfg.ccRound1 }, { L"CcIconOnly", &cfg.ccIconOnly }, { L"CcNoTint", &cfg.ccNoTint }, { L"CcScale", &cfg.ccScale }, { L"CcEdge", &cfg.ccEdge }, { L"CcGlowOn", &cfg.ccGlowOn }, { L"CcGlowR", &cfg.ccGlowR }, { L"CcGlowA", &cfg.ccGlowA }, { L"CcGlowCol", &cfg.ccGlowCol }, { L"CcBounce", &cfg.ccBounce }, { L"TextShadow", &cfg.textShadow }, { L"TextSharp", &cfg.textSharp }, { L"SbStyle", &cfg.sbStyle }, { L"ClockColOn", &cfg.clockColOn }, { L"CcColOn", &cfg.ccColOn }, { L"MenuOp", &cfg.menuOp }, { L"PopOp", &cfg.popOp }, { L"MnExit", &cfg.mnExit }, { L"MnOrd", &cfg.mnOrd }, { L"IxOrdLo", &cfg.ixOrdLo }, { L"IxOrdHi", &cfg.ixOrdHi }, { L"CmAdmin", &cfg.cmAdmin }, { L"CmQuit", &cfg.cmQuit }, { L"CmWeb", &cfg.cmWeb }, { L"CmFolder", &cfg.cmFolder }, { L"PowerW", &cfg.powerW }, { L"BattW", &cfg.battW }, { L"ImeW", &cfg.imeW }, { L"WidgetCompact", &cfg.widgetCompact }, { L"TaskHide", &cfg.taskHide }, { L"TaskTop", &cfg.taskTop }, { L"EngOn", &cfg.engOn }, { L"MonFollow", &cfg.monFollow }, { L"MirrorAll", &cfg.mirrorAll }, { L"SbMonitor", &cfg.sbMonitor }, { L"EcoMode", &cfg.ecoMode }, { L"BatEco", &cfg.batEco }, { L"BatLow", &cfg.batLow }, { L"SbPopFrost", &cfg.sbPopFrost }, { L"SbPopBlur", &cfg.sbPopBlur }, { L"PvList", &cfg.pvList }, { L"SbAutoOpaque", &cfg.sbAutoOpaque }, { L"TaskPeek", &cfg.taskPeek },
-    { L"FrostHold", &cfg.frostHold }, { L"AnimSpeed", &cfg.animSpeed }, { L"FanReverse", &cfg.fanReverse }, { L"LogCollect", &cfg.logCollect }, { L"SbIme", &cfg.sbIme }, { L"CalOwn", &cfg.calOwn }, { L"CalCol", &cfg.calCol }, { L"TtOwn", &cfg.ttOwn }, { L"TtCol", &cfg.ttCol }, { L"CcOwn", &cfg.ccOwn }, { L"CcCol", &cfg.ccCol }, { L"NetBits", &cfg.netBits }, { L"Welcomed", &cfg.welcomed }, { L"TrayAll", &cfg.trayAll }, { L"MediaW", &cfg.mediaW }, { L"MdWide", &cfg.mdWide }, { L"MdMat", &cfg.mdMat }, { L"MdBlur", &cfg.mdBlur }, { L"MdOp", &cfg.mdOp }, { L"MemTrim", &cfg.memTrim }, { L"MemIdle", &cfg.memIdle }, { L"HicW", &cfg.hicW }, { L"HcDelay", &cfg.hcDelay }, { L"WOnly", &cfg.wOnly }, { L"HcOn", &cfg.hcOn }, { L"HcAnim", &cfg.hcAnim }, { L"HcFull", &cfg.hcFull }, { L"DockSplit", &cfg.dockSplit }, { L"CmBar", &cfg.cmBar }, { L"TtW", &cfg.ttW }, { L"CalCd", &cfg.calCd }, { L"NetW", &cfg.netW }, { L"NetWin", &cfg.netWin }, { L"NetFrom", &cfg.netFrom }, { L"NetTo", &cfg.netTo }, { L"ShowExt", &cfg.showExt }, { L"DockTop", &cfg.dockTop }, { L"IconShape", &cfg.iconShape }, { L"SbLogo", &cfg.sbLogo }, { L"TbBold", &cfg.tbBold }, { L"ResCpu", &cfg.resCpu }, { L"ResMem", &cfg.resMem }, { L"ResDisk", &cfg.resDisk }, { L"ResTemp", &cfg.resTemp }, { L"FocusW", &cfg.focusW }, { L"DeskPush", &cfg.deskPush }, { L"DeskPushMode", &cfg.deskPushMode }, { L"DcWinMenu", &cfg.dcWinMenu }, { L"SbFgSplit", &cfg.sbFgSplit }, { L"TbFgSplit", &cfg.tbFgSplit }, { L"TbFgL", &cfg.tbFgL }, { L"TbFgD", &cfg.tbFgD }, { L"TbAppPlus", &cfg.tbAppPlus }, { L"CmWg", &cfg.cmWg }, { L"CmDc", &cfg.cmDc }, { L"CmSb", &cfg.cmSb }, { L"HkM0", &cfg.hkM[0] }, { L"HkM1", &cfg.hkM[1] }, { L"HkM2", &cfg.hkM[2] }, { L"HkM3", &cfg.hkM[3] }, { L"HkM4", &cfg.hkM[4] }, { L"HkV0", &cfg.hkV[0] }, { L"HkV1", &cfg.hkV[1] }, { L"HkV2", &cfg.hkV[2] }, { L"HkV3", &cfg.hkV[3] }, { L"HkV4", &cfg.hkV[4] },
-    { L"MaterialV2", &cfg.materialV2 }, { L"WColorOn", &cfg.wColorOn }, { L"LgOn", &cfg.lgOn }, { L"LgBlur", &cfg.lgBlur }, { L"LgLens", &cfg.lgLens }, { L"LgShine", &cfg.lgShine }, { L"LgDock", &cfg.lgDock }, { L"LgBar", &cfg.lgBar }, { L"LgPop", &cfg.lgPop }, { L"LgMenu", &cfg.lgMenu }, { L"LgCard", &cfg.lgCard }, { L"LgLp", &cfg.lgLp }, { L"LgGrid", &cfg.lgGrid }, { L"FgGrain", &cfg.fgGrain }, { L"WxW", &cfg.wxW } };
+    { L"FrostHold", &cfg.frostHold }, { L"AnimSpeed", &cfg.animSpeed }, { L"FanReverse", &cfg.fanReverse }, { L"LogCollect", &cfg.logCollect }, { L"SbIme", &cfg.sbIme }, { L"CalOwn", &cfg.calOwn }, { L"CalCol", &cfg.calCol }, { L"TtOwn", &cfg.ttOwn }, { L"TtCol", &cfg.ttCol }, { L"CcOwn", &cfg.ccOwn }, { L"CcCol", &cfg.ccCol }, { L"NetBits", &cfg.netBits }, { L"Welcomed", &cfg.welcomed }, { L"TrayAll", &cfg.trayAll }, { L"MediaW", &cfg.mediaW }, { L"IslandW", &cfg.islandW }, { L"MdWide", &cfg.mdWide }, { L"MdMat", &cfg.mdMat }, { L"MdBlur", &cfg.mdBlur }, { L"MdOp", &cfg.mdOp }, { L"MemTrim", &cfg.memTrim }, { L"MemIdle", &cfg.memIdle }, { L"HicW", &cfg.hicW }, { L"HcDelay", &cfg.hcDelay }, { L"WOnly", &cfg.wOnly }, { L"HcOn", &cfg.hcOn }, { L"HcAnim", &cfg.hcAnim }, { L"HcFull", &cfg.hcFull }, { L"DockSplit", &cfg.dockSplit }, { L"CmBar", &cfg.cmBar }, { L"TtW", &cfg.ttW }, { L"CalCd", &cfg.calCd }, { L"NetW", &cfg.netW }, { L"NetWin", &cfg.netWin }, { L"NetFrom", &cfg.netFrom }, { L"NetTo", &cfg.netTo }, { L"ShowExt", &cfg.showExt }, { L"DockTop", &cfg.dockTop }, { L"IconShape", &cfg.iconShape }, { L"SbLogo", &cfg.sbLogo }, { L"TbBold", &cfg.tbBold }, { L"ResCpu", &cfg.resCpu }, { L"ResMem", &cfg.resMem }, { L"ResDisk", &cfg.resDisk }, { L"ResTemp", &cfg.resTemp }, { L"FocusW", &cfg.focusW }, { L"DeskPush", &cfg.deskPush }, { L"DeskPushMode", &cfg.deskPushMode }, { L"DcWinMenu", &cfg.dcWinMenu }, { L"SbFgSplit", &cfg.sbFgSplit }, { L"TbFgSplit", &cfg.tbFgSplit }, { L"TbFgL", &cfg.tbFgL }, { L"TbFgD", &cfg.tbFgD }, { L"TbAppPlus", &cfg.tbAppPlus }, { L"CmWg", &cfg.cmWg }, { L"CmDc", &cfg.cmDc }, { L"CmSb", &cfg.cmSb }, { L"HkM0", &cfg.hkM[0] }, { L"HkM1", &cfg.hkM[1] }, { L"HkM2", &cfg.hkM[2] }, { L"HkM3", &cfg.hkM[3] }, { L"HkM4", &cfg.hkM[4] }, { L"HkV0", &cfg.hkV[0] }, { L"HkV1", &cfg.hkV[1] }, { L"HkV2", &cfg.hkV[2] }, { L"HkV3", &cfg.hkV[3] }, { L"HkV4", &cfg.hkV[4] },
+    { L"MaterialV2", &cfg.materialV2 }, { L"WColorOn", &cfg.wColorOn }, { L"LgOn", &cfg.lgOn }, { L"LgBlur", &cfg.lgBlur }, { L"LgLens", &cfg.lgLens }, { L"LgShine", &cfg.lgShine }, { L"LgDock", &cfg.lgDock }, { L"LgBar", &cfg.lgBar }, { L"LgPop", &cfg.lgPop }, { L"LgMenu", &cfg.lgMenu }, { L"LgCard", &cfg.lgCard }, { L"LgLp", &cfg.lgLp }, { L"LgGrid", &cfg.lgGrid }, { L"FgGrain", &cfg.fgGrain }, { L"TwoTierDock", &cfg.twoTierDock }, { L"WxW", &cfg.wxW } };
 #define NTAB ((int)(sizeof g_tab / sizeof g_tab[0]))
 
 static void DefaultCfg(void) {
@@ -849,8 +850,8 @@ static void DefaultCfg(void) {
     cfg.ecoMode = 0;
     cfg.batEco = 1; cfg.batLow = 20;
     cfg.wTheme = cfg.ccTile = cfg.ccOn = cfg.ccBar = -1; cfg.ccText = cfg.ccTextOn = cfg.ccTileD = cfg.ccOnD = cfg.ccTextD = cfg.ccTextOnD = -1; cfg.ccRadius = 18; cfg.ccDarkSep = 0; cfg.ccAlpha = 100; cfg.ccWide = 1; cfg.ccRound1 = 100; cfg.ccIconOnly = 0; cfg.ccNoTint = 0; cfg.ccScale = 100; cfg.ccEdge = -1; cfg.ccGlowOn = 1; cfg.ccGlowR = 4; cfg.ccGlowA = 40; cfg.ccGlowCol = -1; cfg.ccBounce = 1; cfg.textShadow = 1; cfg.textSharp = 1; cfg.sbStyle = 0; cfg.clockColOn = 0; cfg.ccColOn = 0; cfg.menuOp = 96; cfg.popOp = 94; cfg.sbPopFrost = 1; cfg.sbPopBlur = 100; cfg.pvList = 1; cfg.sbAutoOpaque = 1; cfg.taskPeek = 1;
-    cfg.frostHold = 5; cfg.animSpeed = 450; cfg.fanReverse = 0; cfg.logCollect = 0; cfg.sbIme = 1; cfg.sbLogo = 0; cfg.tbBold = 0; cfg.showExt = 0; cfg.calOwn = cfg.ttOwn = cfg.ccOwn = 0; cfg.calCol = cfg.ttCol = cfg.ccCol = -1; cfg.netBits = 0; cfg.welcomed = 1; cfg.trayAll = 1; cfg.mediaW = 0; cfg.mdWide = 0; cfg.mdMat = 0; cfg.mdBlur = 60; cfg.mdOp = 94; cfg.memTrim = 1; cfg.memIdle = 6; cfg.hicW = 0; cfg.hcDelay = 300; cfg.wOnly = 0; cfg.hcOn = 0; cfg.hcAnim = 1; cfg.hcFull = 1; cfg.dockSplit = 0; cfg.cmBar = 1; cfg.ttW = 0; cfg.calCd = 1; cfg.netW = 0; cfg.netWin = 0; cfg.netFrom = 0; cfg.netTo = 0; cfg.dockTop = 1; cfg.iconShape = 0; cfg.resCpu = cfg.resMem = cfg.resDisk = cfg.resTemp = 1; cfg.focusW = 0; cfg.deskPush = 0; cfg.deskPushMode = 0; cfg.dcWinMenu = 0; cfg.sbFgSplit = 0; cfg.tbFgSplit = 0; cfg.tbFgL = cfg.tbFgD = -1; cfg.tbAppPlus = 1; cfg.cmWg = cfg.cmDc = cfg.cmSb = 1;
-    cfg.materialV2=1; cfg.wColorOn=0; cfg.lgOn = 0; cfg.lgBlur = 24; cfg.lgLens = 60; cfg.lgShine = 65; cfg.lgDock = cfg.lgBar = cfg.lgPop = cfg.lgMenu = cfg.lgCard = cfg.lgLp = cfg.lgGrid = 1; cfg.fgGrain = 40; cfg.wxW = 0;
+    cfg.frostHold = 5; cfg.animSpeed = 450; cfg.fanReverse = 0; cfg.logCollect = 0; cfg.sbIme = 1; cfg.sbLogo = 0; cfg.tbBold = 0; cfg.showExt = 0; cfg.calOwn = cfg.ttOwn = cfg.ccOwn = 0; cfg.calCol = cfg.ttCol = cfg.ccCol = -1; cfg.netBits = 0; cfg.welcomed = 1; cfg.trayAll = 1; cfg.mediaW = 0; cfg.islandW = 1; cfg.mdWide = 0; cfg.mdMat = 0; cfg.mdBlur = 60; cfg.mdOp = 94; cfg.memTrim = 1; cfg.memIdle = 6; cfg.hicW = 0; cfg.hcDelay = 300; cfg.wOnly = 0; cfg.hcOn = 0; cfg.hcAnim = 1; cfg.hcFull = 1; cfg.dockSplit = 0; cfg.cmBar = 1; cfg.ttW = 0; cfg.calCd = 1; cfg.netW = 0; cfg.netWin = 0; cfg.netFrom = 0; cfg.netTo = 0; cfg.dockTop = 1; cfg.iconShape = 0; cfg.resCpu = cfg.resMem = cfg.resDisk = cfg.resTemp = 1; cfg.focusW = 0; cfg.deskPush = 0; cfg.deskPushMode = 0; cfg.dcWinMenu = 0; cfg.sbFgSplit = 0; cfg.tbFgSplit = 0; cfg.tbFgL = cfg.tbFgD = -1; cfg.tbAppPlus = 1; cfg.cmWg = cfg.cmDc = cfg.cmSb = 1;
+    cfg.materialV2=1; cfg.wColorOn=0; cfg.lgOn = 0; cfg.lgBlur = 24; cfg.lgLens = 60; cfg.lgShine = 65; cfg.lgDock = cfg.lgBar = cfg.lgPop = cfg.lgMenu = cfg.lgCard = cfg.lgLp = cfg.lgGrid = 1; cfg.fgGrain = 40; cfg.twoTierDock = 1; cfg.wxW = 0;
     g_defaultCfg = cfg; /* capture factory defaults; LoadConfig applies the user profile afterwards */
 }
 
@@ -1055,12 +1056,7 @@ static void UpdateTheme(void) {
 /* ---------------- config ---------------- */
 /* MiniDock Slim: hard-disable removed modules even when importing a full upstream profile.
    This is intentionally non-destructive: the original profile is not rewritten as slim. */
-static BOOL g_slimPinMigrate;
 static void SlimSanitizeConfig(void) {
-    /* On the first run with a full profile, keep the running-app scan alive just long
-       enough to discover the apps already on screen. ScanRunning() then turns those
-       temporary entries into regular pins, saves them, and turns temporary icons off. */
-    g_slimPinMigrate = cfg.showRunning != 0;
     cfg.statusBar = 0; cfg.launchpad = 0; cfg.lpDock = 0;
     cfg.reflect = 0; cfg.dockSplit = 0; cfg.shelf = 0; cfg.grpFloat = 0;
     cfg.notes = 0; cfg.badge = 0;
@@ -1070,8 +1066,8 @@ static void SlimSanitizeConfig(void) {
     cfg.netW = 0; cfg.resMon = 0; cfg.wxW = 0;
     cfg.notifyW = 0; cfg.focusW = 0; cfg.ttW = 0; cfg.hicW = 0; cfg.calCd = 0;
     /* Slim's dock is the desktop's persistent taskbar: always visible, reserving its
-       strip, and replacing the native taskbar. Running-but-unpinned apps are not
-       injected as temporary icons; the apps the user keeps are real pins. */
+       strip, and replacing the native taskbar. Running-but-unpinned apps are shown as
+       temporary icons after the divider when ShowRunning is on (and vanish on close). */
     cfg.mode = 0; cfg.maxNoDock = 1; cfg.wOnly = 0;
     /* Slim defaults: window previews off (they fight with media switching), and maximise fills the screen. */
     if (!cfg.slimPreviewOff) {
@@ -1082,8 +1078,6 @@ static void SlimSanitizeConfig(void) {
         cfg.reserve = 0;
         cfg.slimMaxFull = 1;
     }
-    if (!g_slimPinMigrate) cfg.showRunning = 0;
-    cfg.tempSep = 0;
     cfg.taskHide = 2; cfg.taskTop = 0; cfg.taskPeek = 0; cfg.tbOn = 0;
     cfg.pinMenu = 0; cfg.mnNotes = 0; cfg.updChk = 0; cfg.updPre = 0;
     cfg.mnAdd = 0; cfg.cmWg = 1; cfg.cmDc = 0; cfg.cmSb = 0;
@@ -1100,6 +1094,7 @@ static void SlimSanitizeConfig(void) {
     cfg.ccGlowOn = 0; cfg.ccRadius = 22;
     /* v2.0: restore Control Center as a core Lite widget alongside media and clock. */
     cfg.ctrlCenter = 1;
+    if (cfg.twoTierDock) cfg.clock = 1;   /* the restored second strip carries media / clock / tray */
     if (cfg.slimWidgets < 3) {
         cfg.clock = 1; cfg.mediaW = 1;
         cfg.slimWidgets = 3;
@@ -3066,6 +3061,9 @@ static void CalcMetrics(void) {
         g_clockW = Horiz() ? Sc(74) : Sc(35);
     }
     g_wn = 0;
+    /* Slim: the second strip (media / clock / tray) sits above the icon bar on a bottom Dock.
+       It is optional so the Dock can still be a single clean row. */
+    g_slimTwoTier = cfg.twoTierDock && cfg.edge == E_BOTTOM && !cfg.statusBar;
     {
         WidgetOrderLoad();
         for (int k = 0; k < W_N; k++) {
@@ -3083,7 +3081,8 @@ static void CalcMetrics(void) {
             else if (ord == W_BATT && cfg.battW) { g_wWid[W_BATT] = (int)(M.barH * ((cfg.wideMask & (1 << W_BATT)) ? 2.15f : 0.72f)); g_wk[g_wn++] = W_BATT; }
             else if (ord == W_IME && cfg.imeW) { g_wWid[W_IME] = (int)(M.barH * 0.72f); g_wk[g_wn++] = W_IME; }
             else if (ord == W_PRIV && cfg.privW) { g_wWid[W_PRIV] = (int)(M.barH * 0.72f); g_wk[g_wn++] = W_PRIV; }
-            /* Media moved out of the Dock: it now lives in the top Dynamic-Island capsule. */
+            /* Optional second strip brings the compact media widget back alongside the island. */
+            else if (ord == W_MEDIA && cfg.mediaW && g_slimTwoTier) { g_wWid[W_MEDIA] = (int)(M.barH * 2.2f); g_wk[g_wn++] = W_MEDIA; }
             else if (ord == W_WEATHER && cfg.wxW) { g_wWid[W_WEATHER] = (int)(M.barH * ((cfg.wideMask & (1 << W_WEATHER)) ? 1.9f : 0.86f)); g_wk[g_wn++] = W_WEATHER; }
             else if (ord == W_FOCUS && cfg.focusW) { g_wWid[W_FOCUS] = (int)(M.barH * 0.72f); g_wk[g_wn++] = W_FOCUS; }
             else if (ord == W_HIC && cfg.hicW) { g_wWid[W_HIC] = (int)(M.barH * 0.72f); g_wk[g_wn++] = W_HIC; }
@@ -3094,11 +3093,12 @@ static void CalcMetrics(void) {
         }
     }
     if (cfg.statusBar) g_wn = 0;   /* the top status bar replaces the dock widgets */
+    if (g_wn == 0) g_slimTwoTier = FALSE;
     g_ce = 0;
     float wg = (M.g + 6) * (float)(cfg.widgetCompact < 5 ? 5 : cfg.widgetCompact > 100 ? 100 : cfg.widgetCompact) / 100.f;
     if (wg < Sc(2)) wg = (float)Sc(2);
     g_wHub = !Horiz() && cfg.wMerge;   /* separate widgets stay separate on a side dock too */
-    if (Horiz() && g_wn > 0) {   /* too many icons: the widgets must not cover them - fold the widgets into one entry and shrink the icons to the rest */
+    if (!g_slimTwoTier && Horiz() && g_wn > 0) {   /* too many icons: the widgets must not cover them - fold the widgets into one entry and shrink the icons to the rest */
         float wtot = 0;
         for (int q = 0; q < g_wn; q++) wtot += (float)g_wWid[g_wk[q]] + wg;
         if (wb * fit + wtot + Sc(20) > limit) {
@@ -3114,11 +3114,9 @@ static void CalcMetrics(void) {
     if (g_wHub && g_wn > 0) {
         for (int k = 0; k < g_wn; k++) g_wWid[g_wk[k]] = (int)M.barH;
         g_ce = M.barH + M.g + 6; /* side docks expose one compact 1x1 widget launcher */
-    } else {
+    } else if (!g_slimTwoTier) {
         for (int k = 0; k < g_wn; k++) g_ce += (float)g_wWid[g_wk[k]] + wg;
     }
-    /* Lite: clock, background apps and Control Center share the right end of the Dock itself. */
-    g_slimTwoTier = FALSE;
     float over = (M.Z - M.S - M.pad > 0 ? M.Z - M.S - M.pad : 0) + M.S * 0.55f + 34 + 8;
     if (!Horiz()) over += 170;
     M.overhang = over;
@@ -4219,6 +4217,20 @@ static BOOL IsFragileWindow(HWND h) {
     cacheW[cacheN % 24] = h; cacheV[cacheN % 24] = (BYTE)r; cacheN++;
     return r;
 }
+/* QQ音乐的主窗是 DirectUI（TXGuiFoundation），最小化/恢复时经常要 1~3 秒才响应系统请求。
+   对它做 ShowWindow/SetWindowPlacement/PrintWindow 这类跨进程等待，会把 Dock 的 UI 线程一起拖死
+   （事件日志 1002 的 HangType 正是 Cross-process）。因此 QQ音乐只走 ShowWindowAsync，不做快照动画，
+   不等待它。 */
+static BOOL IsQQMusicWindow(HWND h) {
+    WCHAR ex[MAX_PATH];
+    if (!h || !ExeOfWindow(h, ex)) return FALSE;
+    return lstrcmpiW(PathFindFileNameW(ex), L"QQMusic.exe") == 0;
+}
+static BOOL IsQQMusicItem(const Item *it) {
+    if (!it) return FALSE;
+    const WCHAR *p = it->target[0] ? it->target : it->path;
+    return p && p[0] && lstrcmpiW(PathFindFileNameW(p), L"QQMusic.exe") == 0;
+}
 static HWND g_fdis[128];
 static int g_nfdis;
 static void DisableTransitions(HWND h, BOOL on) {
@@ -4446,53 +4458,6 @@ static BOOL SyncWin(ScanCtx *c) {
     return ch;
 }
 
-/* Slim first-run migration: the upstream profile usually relies on ShowRunning for its
-   everyday apps, leaving the persistent [Items] area with only system shortcuts. Promote
-   the apps seen in that first real scan into ordinary pins, then stop generating temps. */
-static void SlimPromoteRunningPins(void) {
-    if (!g_slimPinMigrate) return;
-    /* The everyday apps observed on this machine. Use real, persistent [Items] pins so
-       they stay after their window closes. If none of these exist (a fresh PC), fall
-       back to promoting the apps already visible in the first running-app scan. */
-    static const WCHAR *seeds[][2] = {
-        { L"F:\\DEEPSEEK\\DeepSeek Harness.exe", L"DeepSeek Harness" },
-        { L"C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", L"Microsoft Edge" },
-        { L"C:\\Program Files\\Microsoft Office\\root\\Office16\\EXCEL.EXE", L"Excel" },
-        { L"F:\\QQMusic\\QQMusic.exe", L"QQ音乐" },
-        { L"F:\\Program Files\\bilibili\\哔哩哔哩.exe", L"哔哩哔哩" },
-    };
-    int added = 0;
-    for (int k = 0; k < (int)(sizeof(seeds) / sizeof(seeds[0])); k++) {
-        if (GetFileAttributesW(seeds[k][0]) == INVALID_FILE_ATTRIBUTES) continue;
-        BOOL have = FALSE;
-        for (int i = 0; i < nItems; i++)
-            if (items[i].type == T_FILE && !items[i].temp && !lstrcmpiW(items[i].target, seeds[k][0])) have = TRUE;
-        if (have) continue;
-        Item it;
-        FillItem(&it, T_FILE, 0, seeds[k][1], seeds[k][0], NULL);
-        it.temp = FALSE;
-        if (InsertItemStruct(PinnedCount(), &it, FALSE) >= 0) added++;
-    }
-    int promoted = 0;
-    if (!added) {
-        for (int i = 0; i < nItems && promoted < 12; i++) {
-            if (!items[i].temp || items[i].type != T_FILE) continue;
-            items[i].temp = FALSE;
-            items[i].appmode = 0;
-            items[i].running = TRUE;
-            promoted++;
-        }
-    }
-    /* Any other temporary entries (e.g. Task Manager opened during setup) are dropped. */
-    for (int i = nItems - 1; i >= 0; i--)
-        if (items[i].temp && items[i].type == T_FILE && !items[i].running) RemoveItem(i);
-    for (int i = nItems - 1; i >= 0; i--)
-        if (items[i].temp && items[i].type == T_FILE) RemoveItem(i);
-    g_slimPinMigrate = FALSE;
-    cfg.showRunning = 0;
-    ScheduleSave();
-}
-
 static void ScanRunning(void) {
     ScanCtx c;
     ZeroMemory(&c, sizeof c);
@@ -4511,7 +4476,6 @@ static void ScanRunning(void) {
         }
     }
     if (SyncTemp(&c)) ch = TRUE;
-    SlimPromoteRunningPins();
     if (SyncWin(&c)) ch = TRUE;
     for (int i = 0; i < nItems; i++) if (items[i].temp && !items[i].running) { items[i].running = TRUE; ch = TRUE; }
     for (int i = 0; i < nItems; i++)
@@ -5278,6 +5242,8 @@ static BOOL RevealHiddenWindow(const Item *it) {
     HiddenCtx c = { it, NULL, 0 };
     EnumWindows(HiddenProc, (LPARAM)&c);
     if (!c.best || !IsWindow(c.best)) return FALSE;
+    /* QQ音乐的最小化/后台窗不是普通可见主窗：让程序自己恢复，不要 ShowWindow 那个隐藏的 DirectUI 辅助窗。 */
+    if (IsQQMusicItem(it)) return StartWakeAsync(it);
     if (!IsIconic(c.best)) {
         /* Electron / Chromium / CEF / Qt programs that closed "to the background": the program believes its window is hidden, so a ShowWindow from
            outside only paints a frozen picture that cannot be clicked or closed. Wake it the way the tray icon does (tray message, then a
@@ -11710,9 +11676,27 @@ static void VerifyToggle(void) {
     else if (!front && !IsIconic(w)) HardFront(w);
     g_verW = NULL;
 }
+static void ToggleQQMusicWindow(HWND w, int idx) {
+    SnapEnt *se = SnapFind(w); if (se) SnapFree(se);
+    if (IsIconic(w)) {
+        ShowWindowAsync(w, SW_RESTORE);
+        SetForegroundWindow(w);
+        if (idx >= 0 && idx < nItems && cfg.bounce) { items[idx].bounce = GetTickCount() | 1; Kick(); }
+        return;
+    }
+    HWND fg = GetForegroundWindow();
+    if (fg && (fg == w || GetAncestor(fg, GA_ROOT) == w)) {
+        g_selfMin = w; g_selfMinTick = GetTickCount();
+        ShowWindowAsync(w, SW_MINIMIZE);
+        if (idx >= 0 && idx < nItems && cfg.bounce) { items[idx].bounce = GetTickCount() | 1; Kick(); }
+    } else {
+        SetForegroundWindow(w);
+    }
+}
 static void ToggleWindowIdx(HWND w, int idx) {
     if (!w || !IsWindow(w)) return;
     LayerFix(w);
+    if (IsQQMusicWindow(w)) { ToggleQQMusicWindow(w, idx); return; }
     HWND fg = GetForegroundWindow();
     BOOL ic = IsIconic(w);
     g_verIcon = ic; g_verFront = !ic && fg && (fg == w || GetAncestor(fg, GA_ROOT) == w);
@@ -11747,6 +11731,7 @@ static BOOL g_minPlacementValid;
 static BOOL g_minUseSnap;
 static void CALLBACK MinProc(HWINEVENTHOOK hk, DWORD ev, HWND w, LONG idObj, LONG idChild, DWORD tid, DWORD ms) {
     if (ev != EVENT_SYSTEM_MINIMIZESTART || idObj != OBJID_WINDOW || !w || g_anim || g_animBusy || !MinAnimActive() || HideAmt() > 0.5f) return;
+    if (IsQQMusicWindow(w)) return;   /* DirectUI 最小化可能卡 1~3 秒，不走快照动画，也不在 WinEvent 里跨进程等待 */
     if (w == g_selfMin && GetTickCount() - g_selfMinTick < 3000) { g_selfMin = NULL; return; }
     if (!IsAppWindow(w) || w == g_hwnd || w == g_hset) { return; }
     { WCHAR cn[32]; GetClassNameW(w, cn, 32); if (!wcsncmp(cn, L"Chrome_WidgetWin_", 17)) {   /* a real minimise leaves the window iconic; hide-to-tray (close button) does not */
@@ -23176,7 +23161,7 @@ enum {
     /* v3.3.1: switches of the tray menu */
     IDM_T_THEME_L, IDM_T_THEME_D, IDM_T_THEME_SYS, IDM_T_MAT_SOLID, IDM_T_MAT_GLASS, IDM_T_MAT_LIQUID,
     IDM_T_LP, IDM_T_SB, IDM_T_WG, IDM_T_RUN, IDM_T_DOCK0, IDM_T_DOCK1, IDM_T_DOCK2, IDM_T_SB0, IDM_T_SB1, IDM_T_SB2,
-    IDM_T_TB0, IDM_T_TB1, IDM_T_TB2, IDM_T_TBSET, IDM_T_UPD, IDM_GROUPSET
+    IDM_T_TB0, IDM_T_TB1, IDM_T_TB2, IDM_T_TBSET, IDM_T_UPD, IDM_GROUPSET, IDM_CTRLCENTER
 };
 
 static int CacheFor(int z) { return z <= 96 ? 96 : z <= 128 ? 128 : z <= 192 ? 192 : 256; }
@@ -23365,6 +23350,8 @@ static int AddTrayMenu(CmItem *m, int n) {
 
 static int AddCommon(CmItem *m, int n, BOOL fromTray) {
     int o[MN_N], start = n, added = 0;
+    n = CmAdd(m, n, IDM_CTRLCENTER, L"打开控制中心", 0);
+    n = CmAdd(m, n, 0, L"", CM_SEP);
     MnOrderGet(o);
     for (int k = 0; k < MN_N; k++) {
         int e = o[k];
@@ -23469,6 +23456,15 @@ static void HandleCmd(int id) {
         break;
     case IDM_TASKMGR: ShellExecuteW(NULL, L"open", L"taskmgr.exe", NULL, NULL, SW_SHOWNORMAL); break;
     case IDM_MULTIMODE: cfg.multiMode = !cfg.multiMode; ApplySettings(); ScheduleSave(); break;
+    case IDM_CTRLCENTER: {
+        RECT a = g_wScr[W_CC];
+        if (a.right <= a.left) {
+            RECT wr;
+            if (g_hwnd && GetWindowRect(g_hwnd, &wr)) { a.left = a.right = (wr.left + wr.right) / 2; a.top = a.bottom = wr.top; }
+            else { POINT pt; GetCursorPos(&pt); a.left = a.right = pt.x; a.top = a.bottom = pt.y; }
+        }
+        ShowCtrlCenterAnchored(&a);
+        break; }
     case IDM_SETTINGS: ShowSettings(0); break;
     case IDM_LPSETTINGS: ShowSettings(10); break;
     case 9: cfg.lpSmall = !cfg.lpSmall; ScheduleSave(); Kick(); break;   /* 大小启动台切换 */
@@ -23715,7 +23711,7 @@ static BOOL SlimRowAllowed(Row *r) {
         /* 外观：只留下日常会调的 7 项。二级个性化、分栏、倒影、台案等旧结构不再铺开。 */
         static const WCHAR *core[] = {
             L"尺寸", L"个性化", L"图标大小", L"图标间距", L"栏圆角",
-            L"Dock 主题", L"背景材质", L"不透明度（0 = 无背景，图标悬浮）", L"锁定 Dock 布局"
+            L"Dock 主题", L"二层 Dock", L"灵动岛", L"背景材质", L"不透明度（0 = 无背景，图标悬浮）", L"锁定 Dock 布局"
         };
         for (int k = 0; k < (int)(sizeof(core) / sizeof(core[0])); k++)
             if (!wcscmp(t, core[k])) { r->page = 1; return TRUE; }
@@ -23728,6 +23724,7 @@ static BOOL SlimRowAllowed(Row *r) {
             L"悬停显示名称标签", L"悬停运行中的应用显示窗口预览",
             L"窗口缩放", L"点击运行中应用 = 最小化 / 恢复", L"启动应用时图标弹跳",
             L"最小化 / 还原动画（飞入飞出 Dock）", L"飞入飞出动画时长", L"显示运行中指示",
+            L"显示未固定的运行中应用", L"运行中应用前显示分割线",
             L"性能", L"总开关", L"节能模式（关闭全部高耗能特效）",
             L"内存释放", L"空闲时自动释放内存", L"立即释放内存",
             L"全局快捷键", L"启用显示 / 隐藏 Dock 的全局快捷键", L"显示 / 隐藏 Dock"
@@ -24042,6 +24039,8 @@ static void BuildRows(void) {
     RTog(P, L"Dock 分栏", &cfg.dockSplit, L"开启后可以把 Dock 拆成多条栏：右键某个图标 → “Dock 栏行为”，选择拆分 / 向左合并 / 向右合并 / 删除；每条栏里仍然有分割线、文件夹、应用组等全部功能");
     RHdr(P, L"个性化");
     RTheme(P, L"Dock 主题", &cfg.theme, 1, 2);
+    RTog(P, L"二层 Dock", &cfg.twoTierDock, L"在图标栏上方显示媒体、时钟和系统托盘的独立一层；关闭后只保留灵动岛和单层 Dock");
+    RTog(P, L"灵动岛", &cfg.islandW, L"在屏幕顶部显示媒体灵动岛；关闭后完全隐藏并停止它的刷新计时器，控制中心入口也随之不可用");
     BgSelFromCfg();
     RCmb(P, L"背景材质", &g_bgSel, o_bg, 4);
     RLink(P, L"背景材质参数调整", 20, L"颜色、渐变方向、不透明度、跟随系统强调色，以及液态玻璃 / 磨砂质感的细节");
@@ -27258,6 +27257,7 @@ static void ApplySettings(void) {
       if (lastTop != cfg.dockTop) { lastTop = cfg.dockTop; if (g_hwnd) SetWindowPos(g_hwnd, DockZ(), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); } }
     UpdateTheme();
     RefreshAccent();
+    IslandApplyEnabled();
     if (cfg.mode == 0 && !cfg.maxNoDock) { gHideTgt = 0; KillTimer(g_hwnd, T_HIDE); }
     else { SetTimer(g_hwnd, T_HIDE, 120, NULL); gLastNear = GetTickCount(); }
     if (!g_booting && cfg.trayHide != g_lastTrayHide) { g_lastTrayHide = cfg.trayHide; if (cfg.trayHide) Shell_NotifyIconW(NIM_DELETE, &g_nid); else AddTray(); }

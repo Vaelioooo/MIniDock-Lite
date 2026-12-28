@@ -524,6 +524,7 @@ static UINT g_islTimerMs;
 static FrostSnap g_islFrost;
 static DWORD g_islFrostTick;
 static int g_islFrostX, g_islFrostY, g_islFrostW, g_islFrostH;
+static unsigned g_islFrostHash;
 /* Grab the desktop right behind the island for its frosted glass. Keep the island out of
    its own backdrop with WDA_EXCLUDEFROMCAPTURE; the snapshot is refreshed at Dock's cadence. */
 static void IslandFrostEnsure(HWND h, int x, int y, int W, int H) {
@@ -539,7 +540,16 @@ static void IslandFrostEnsure(HWND h, int x, int y, int W, int H) {
     BOOL ok = FrostSnapGrab(&g_islFrost, &r);
     g_glSurf = GS_NONE;
     if (ex) SetWindowDisplayAffinity(h, 0);
-    if (ok) { g_islFrostX = x; g_islFrostY = y; g_islFrostW = W; g_islFrostH = H; g_islFrostTick = now; }
+    if (ok) {
+        unsigned hs = 2166136261u;
+        const BYTE *p = g_islFrost.bits;
+        for (int i = 0; i < g_islFrost.w * g_islFrost.h * 4; i += 4) {
+            hs = (hs ^ p[i]) * 16777619u; hs = (hs ^ p[i + 1]) * 16777619u;
+            hs = (hs ^ p[i + 2]) * 16777619u;
+        }
+        if (hs != g_islFrostHash) { g_islFrostHash = hs; GlassInvalidate(); }
+        g_islFrostX = x; g_islFrostY = y; g_islFrostW = W; g_islFrostH = H; g_islFrostTick = now;
+    }
 }
 static int IslandDesiredW(GpGraphics *g, MdInfo *m, BOOL have) {
     if (!have || !m->title[0]) return Sc(196);
@@ -568,16 +578,21 @@ static void IslandPaint(HWND h, MdInfo *m, BOOL have) {
        the same tint as Dock (no extra dark wash). */
     if (cfg.bgMode == 2 && g_islFrost.gp) {
         FrostSnapPaint(g, &g_islFrost, 0.f, 0.f, W, H, rad, 1.f);
+        /* Keep the island readable over a bright wallpaper, the same light/dark scrim
+           the other live-glass surfaces use. Without this the 31% glass vanishes. */
+        LgScrim(g, &g_islFrost, 0.f, 0.f, W, H, rad, g_dark);
     } else {
-        /* fallback when frosted backdrop is unavailable/disabled */
-        PointF gp1 = { W * 0.5f, 0.f }, gp2 = { W * 0.5f, H };
-        GpBrush *ib = NULL;
-        if (SUCCEEDED(GdipCreateLineBrush(&gp1, &gp2, ARGBC(247, 16, 28, 46), ARGBC(251, 38, 62, 92), 0, &ib)) && ib) {
-            FillRoundRect(g, ib, 0.f, 0.f, W, H, rad);
-            GdipDeleteBrush(ib);
-        } else FillRR(g, ARGBC(249, 26, 42, 66), 0.f, 0.f, W, H, rad);
+        /* same fallback gradient and opacity as the Dock bar */
+        float op = cfg.opacity / 100.f;
+        if (op > 0.f) DrawGrad(g, 0.f, 0.f, W, H, rad, op);
+        else FillRR(g, ARGBC(4, 0, 0, 0), 0.f, 0.f, W, H, rad);
     }
-    StrokeRR(g, ARGBC(g_islHover ? 150 : 96, 218, 234, 248), 1.f, 0.5f, 0.5f, W - 1.f, H - 1.f, rad - 0.5f);
+    if (cfg.border) {
+        ARGB bc = cfg.borderColor >= 0 ? ARGBC(230, GetRValue(cfg.borderColor), GetGValue(cfg.borderColor), GetBValue(cfg.borderColor))
+                                       : (g_dark ? ARGBC(120, 255, 255, 255) : ARGBC(95, 0, 0, 0));
+        float bwid = (float)(cfg.borderWidth < 1 ? 1 : Pxs(cfg.borderWidth));
+        StrokeRR(g, bc, bwid, 0.5f, 0.5f, W - 1.f, H - 1.f, rad - 0.5f);
+    }
     if (g_islHover) FillRR(g, ARGBC(16, 255, 255, 255), 1.f, 1.f, W - 2.f, H - 2.f, rad - 1.f);
     int pad = Sc(6);
     ARGB accent = CcAccent();
@@ -633,20 +648,40 @@ static void IslandPaintNow(HWND h) {
         SetWindowPos(h, HWND_TOPMOST, mx, my, g_islW, g_islH, SWP_NOACTIVATE | SWP_SHOWWINDOW);
     }
     IslandFrostEnsure(h, mx, my, g_islW, g_islH);
-    g_wScr[W_MEDIA].left = mx; g_wScr[W_MEDIA].top = my;
-    g_wScr[W_MEDIA].right = mx + g_islW; g_wScr[W_MEDIA].bottom = my + g_islH;
     IslandPaint(h, &m, have);
     CanvasPresentA(&g_islCv, h, mx, my, 255);
 }
 static void IslandTick(HWND h) {
     if (!g_islCv.g) return;
-    BOOL want = cfg.mediaW && !gFsTgt && !gFsHidden && !gForceHide;
-    if (!want) { if (g_islFrost.gp) { FrostSnapFree(&g_islFrost); g_islFrostW = g_islFrostH = 0; } if (g_islShown) { ShowWindow(h, SW_HIDE); g_islShown = FALSE; } return; }
+    /* Follow the Dock: the island goes away with it (manual hide, maximise auto-hide, full-screen peek)
+       and comes back when the Dock slides back in. */
+    BOOL want = cfg.islandW && cfg.mediaW && !gFsTgt && !gFsHidden && !gForceHide && !gHideTgt && HideAmt() < 0.5f;
+    if (!want) {
+        if (g_islFrost.gp) { FrostSnapFree(&g_islFrost); g_islFrostW = g_islFrostH = 0; }
+        if (g_islShown) { ShowWindow(h, SW_HIDE); g_islShown = FALSE; }
+        if (!cfg.islandW) {
+            if (g_islTimerMs != 0) { g_islTimerMs = 0; KillTimer(h, 1); }
+            return;
+        }
+        if (g_islTimerMs != 120) { g_islTimerMs = 120; SetTimer(h, 1, g_islTimerMs, NULL); }
+        return;
+    }
     if (!g_islShown) g_islShown = TRUE;
     IslandPaintNow(h);
     MdInfo m; BOOL have = MdSnap(&m);
     UINT wantMs = (have && m.status == 4 && !EcoActive()) ? (UINT)AnimInterval() : 240;
     if (wantMs != g_islTimerMs) { g_islTimerMs = wantMs; SetTimer(h, 1, wantMs, NULL); }
+}
+static void IslandApplyEnabled(void) {
+    if (!g_islHwnd) return;
+    if (cfg.islandW) {
+        if (g_islTimerMs == 0) { g_islTimerMs = 120; SetTimer(g_islHwnd, 1, g_islTimerMs, NULL); }
+        IslandTick(g_islHwnd);
+    } else {
+        if (g_islFrost.gp) { FrostSnapFree(&g_islFrost); g_islFrostW = g_islFrostH = 0; }
+        if (g_islShown) { ShowWindow(g_islHwnd, SW_HIDE); g_islShown = FALSE; }
+        if (g_islTimerMs != 0) { g_islTimerMs = 0; KillTimer(g_islHwnd, 1); }
+    }
 }
 static LRESULT CALLBACK IslandProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     switch (m) {
@@ -663,8 +698,7 @@ static LRESULT CALLBACK IslandProc(HWND h, UINT m, WPARAM w, LPARAM l) {
         g_islHover = FALSE; IslandPaintNow(h); return 0;
     case WM_LBUTTONUP:
     case WM_RBUTTONUP: {
-        RECT r; if (GetWindowRect(h, &r)) g_wScr[W_MEDIA] = r;
-        ShowCtrlCenterAnchored(&g_wScr[W_MEDIA]);
+        RECT r; if (GetWindowRect(h, &r)) ShowCtrlCenterAnchored(&r);
         return 0;
     }
     case WM_TIMER: if (w == 1) IslandTick(h); return 0;
